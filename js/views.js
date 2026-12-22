@@ -53,8 +53,8 @@ export function balanceEl(value, extraClass = '') {
   const positive = value >= 0;
   return el('span', {
     class: `amount ${positive ? 'amount-income' : 'amount-expense'} ${extraClass}`,
-    'aria-label': `${positive ? '흑자' : '적자'} ${formatWon(Math.abs(value))}`,
-  }, `${positive ? '+' : MINUS}${formatWon(Math.abs(value))}`);
+    'aria-label': `${!value ? '잔액' : positive ? '흑자' : '적자'} ${formatWon(Math.abs(value))}`,
+  }, `${!value ? '' : positive ? '+' : MINUS}${formatWon(Math.abs(value))}`); // 0원엔 기호 없음
 }
 
 export function monthLabel(month) {
