@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>가계부 테스트</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; line-height: 1.5; }
+    #summary { font-size: 18px; font-weight: 700; padding: 10px 12px; border-radius: 8px; background: #eee; }
+    #summary.ok { background: #dff3e6; color: #11612f; }
+    #summary.fail { background: #fbe1df; color: #9b2c24; }
+    h2 { font-size: 15px; margin: 18px 0 4px; }
+    ul { margin: 0; padding-left: 20px; }
+    .pass { color: #11612f; }
+    .fail { color: #9b2c24; font-weight: 700; }
+    code { font-size: 12px; color: #555; }
+  </style>
+</head>
+<body>
+  <h1>가계부 계산 테스트</h1>
+  <p>report.js·consulting.js·receipt.js 계산 함수를 고정 데이터로 검사합니다. 저장된 가계부 데이터는 읽거나 바꾸지 않습니다. 결과는 콘솔(<code>console.assert</code>)과 이 화면에 함께 표시됩니다.</p>
+  <p id="summary">실행 중…</p>
+  <div id="results"></div>
+
+  <script type="module">
+    import * as R from './js/report.js';
+    import { createDefaultCategories } from './js/categories.js';
+    import { buildSampleTransactions } from './js/transactions.js';
+    import { addMonths, daysInMonth, todayISO, setTodayOverride, toISODate } from './js/dates.js';
+    import * as C from './js/consulting.js';
+    import * as RC from './js/receipt.js';
+    import * as HH from './js/household.js';
+    import { buildMonthGrid } from './js/dates.js';
+    import { compactWon } from './js/views.js';
+    import * as CALC from './js/calculator.js';
+    import { getBackupDue } from './js/storage.js';
+    import * as LG from './js/ledger.js';
+
+    // ---------------------------------------------------------------- 도구
+    const results = [];
+    let group = '';
+    const section = (name) => { group = name; };
+
+    function assert(cond, name, detail = '') {
+      console.assert(cond, `[${group}] ${name}`, detail);
+      results.push({ group, name, ok: !!cond, detail: cond ? '' : String(detail) });
+    }
+    const eq = (actual, expected, name) => {
+      const a = JSON.stringify(actual); const e = JSON.stringify(expected);
+      assert(a === e, name, `기대 ${e} / 실제 ${a}`);
+    };
+    const near = (actual, expected, name, eps = 1e-9) =>
+      assert(Math.abs(actual - expected) < eps, name, `기대 ${expected} / 실제 ${actual}`);
+
+    function deepFreeze(o) {
+      Object.values(o).forEach((v) => { if (v && typeof v === 'object') deepFreeze(v); });
+      return Object.freeze(o);
+    }
+
+    // ---------------------------------------------------------------- 고정 데이터
+    const cats = deepFreeze(createDefaultCategories());
+    let seq = 0;
+    const t = (type, date, amount, subId) => ({
+      id: `t_${++seq}`, type, date, amount, subId,
+      categoryId: subId.replace(/-(grocery|dining|delivery|cafe|rent|transit|salary)$/, ''),
+      payment: null, memo: '', receiptThumb: null, createdAt: seq,
+    });
+
+    const fixture = deepFreeze([
+      // 2026-12: 수입 3,000,000 / 지출 696,000
+      t('income', '2026-12-25', 3_000_000, 'inc-salary-salary'),
+      t('expense', '2026-12-01', 600_000, 'exp-housing-rent'),
+      ...Array.from({ length: 10 }, (_, i) => t('expense', `2026-12-${String(i + 1).padStart(2, '0')}`, 5_000, 'exp-food-cafe')),
+      t('expense', '2026-12-12', 20_000, 'exp-food-delivery'),
+      t('expense', '2026-12-31', 20_000, 'exp-food-delivery'),
+      ...Array.from({ length: 4 }, () => t('expense', '2026-12-15', 1_500, 'exp-transport-transit')),
+      // 2026-11: 수입 3,000,000 / 지출 650,000
+      t('income', '2026-11-25', 3_000_000, 'inc-salary-salary'),
+      t('expense', '2026-11-01', 600_000, 'exp-housing-rent'),
+      ...Array.from({ length: 4 }, () => t('expense', '2026-11-30', 5_000, 'exp-food-cafe')),
+      t('expense', '2026-11-20', 30_000, 'exp-food-dining'),
+      // 다른 해의 12월 — 섞이면 안 됨
+      t('expense', '2025-12-10', 999_999, 'exp-food-cafe'),
+      t('income', '2027-12-01', 1, 'inc-salary-salary'),
+    ]);
+
+    // ---------------------------------------------------------------- getMonthlySummary
+    section('getMonthlySummary');
+    const s = R.getMonthlySummary('2026-12', fixture);
+    eq([s.income, s.expense, s.balance], [3_000_000, 696_000, 2_304_000], '총수입·총지출·잔액');
+    near(s.savingsRate, 0.768, '저축률 = 잔액 ÷ 수입');
+    eq([s.incomeCount, s.expenseCount], [1, 17], '건수');
+    eq(R.getMonthlySummary('2026-10', fixture).savingsRate, null, '수입이 0이면 저축률 null');
+    eq(R.getMonthlySummary('2026-10', fixture).expense, 0, '기록 없는 달은 0');
+
+    // ---------------------------------------------------------------- getCategoryBreakdown
+    section('getCategoryBreakdown');
+    const b = R.getCategoryBreakdown('2026-12', fixture, cats);
+    eq(b.map((c) => c.categoryId), ['exp-housing', 'exp-food', 'exp-transport'], '금액 큰 순');
+    eq(b.map((c) => c.amount), [600_000, 90_000, 6_000], '대분야별 금액');
+    eq(b.map((c) => c.count), [1, 12, 4], '대분야별 건수');
+    eq(b.map((c) => c.name), ['주거·통신', '식비', '교통·차량'], '대분야 이름');
+    near(b.reduce((a, c) => a + c.percent, 0), 100, '비중(percent) 합 = 100');
+    near(b.reduce((a, c) => a + c.share, 0), 1, '비율(share) 합 = 1');
+    eq(b.map((c) => c.percent), [86.2, 12.9, 0.9], '비중 반올림(소수 첫째 자리)');
+    eq(b[1].topSub.subId, 'exp-food-cafe', '식비 상위 소분야(금액) = 카페·간식');
+    eq(b[1].subs.map((x) => [x.name, x.amount, x.count]), [['카페·간식', 50_000, 10], ['배달', 40_000, 2]], '소분야 금액·건수');
+    eq(R.getCategoryBreakdown('2026-10', fixture, cats), [], '기록 없는 달은 빈 배열');
+
+    // ---------------------------------------------------------------- TOP 3
+    section('TOP 3');
+    const freq = R.getTopFrequent('2026-12', fixture, cats);
+    eq(freq.map((c) => [c.categoryId, c.count]), [['exp-food', 12], ['exp-transport', 4], ['exp-housing', 1]], '잦은 지출 = 건수 기준');
+    eq(freq[0].topSub.name, '카페·간식', '잦은 지출의 상위 소분야는 건수 기준');
+    const big = R.getTopAmount('2026-12', fixture, cats);
+    eq(big.map((c) => c.categoryId), ['exp-housing', 'exp-food', 'exp-transport'], '큰 지출 = 금액 기준');
+    assert(freq[0].categoryId !== big[0].categoryId, '잦은 지출과 큰 지출은 따로 계산된다');
+    eq(R.getTopFrequent('2026-12', fixture, cats, 1).length, 1, 'n 개수 제한');
+
+    // ---------------------------------------------------------------- 전월 비교
+    section('getMonthComparison');
+    const c = R.getMonthComparison('2026-12', fixture, cats);
+    eq([c.prevMonth, c.current, c.previous, c.diff], ['2026-11', 696_000, 650_000, 46_000], '총지출 증감');
+    near(c.rate, 46_000 / 650_000, '증감률');
+    eq(c.categoryChanges.map((x) => [x.categoryId, x.diff]), [['exp-food', 40_000], ['exp-transport', 6_000]], '대분야별 증감(변화 없는 주거·통신 제외)');
+    eq(c.categoryChanges[1].rate, null, '전월 0원이면 증감률 null');
+    eq(R.getMonthComparison('2027-01', fixture, cats).categoryChanges.map((x) => x.diff), [-600_000, -90_000, -6_000], '감소는 음수, 절댓값 큰 순');
+    eq(R.getMonthComparison('2027-01', fixture, cats).categoryChanges.length, 3, '상위 3개까지');
+
+    // ---------------------------------------------------------------- 일별
+    section('getDailyExpenses');
+    const d = R.getDailyExpenses('2026-12', fixture);
+    eq(d.length, 31, '12월은 31칸');
+    eq([d[0], d[1], d[14], d[30]], [605_000, 5_000, 6_000, 20_000], '1일·2일·15일·31일 합계');
+    eq(d.reduce((a, x) => a + x, 0), 696_000, '일별 합 = 총지출');
+    eq(R.getDailyExpenses('2028-02', fixture).length, 29, '윤년 2월은 29칸');
+
+    // ---------------------------------------------------------------- percentages
+    section('percentages');
+    eq(R.percentages([1, 1, 1]), [33.4, 33.3, 33.3], '1/3씩 → 합 100');
+    eq(R.percentages([0, 0]), [0, 0], '합이 0이면 모두 0');
+    eq(R.percentages([1, 2, 3, 4], 0).reduce((a, x) => a + x, 0), 100, '정수 반올림도 합 100');
+
+    // ---------------------------------------------------------------- 트리거
+    section('리포트 트리거');
+    eq(R.getPendingReportMonth('2027-01-01', null), '2026-12', '처음(기록 없음) → 지난달');
+    eq(R.getPendingReportMonth('2027-01-01', '2026-11'), '2026-12', '지난달보다 이전 → 지난달');
+    eq(R.getPendingReportMonth('2027-01-01', '2026-12'), null, '지난달을 봤으면 없음');
+    eq(R.getPendingReportMonth('2027-03-10', '2026-12'), '2027-02', '여러 달 지나도 지난달 하나만');
+    eq([R.isPreviewPeriod('2026-12-24'), R.isPreviewPeriod('2026-12-25'), R.isPreviewPeriod('2026-12-31'), R.isPreviewPeriod('2027-02-28')],
+      [false, true, true, true], '미리보기 배너는 25일~말일');
+
+    // ---------------------------------------------------------------- 날짜 주입
+    section('dates');
+    const real = toISODate(new Date());
+    setTodayOverride('2027-01-01');
+    eq(todayISO(), '2027-01-01', 'setTodayOverride로 오늘 바꾸기');
+    setTodayOverride(null);
+    eq(todayISO(), real, '해제하면 실제 오늘');
+    let threw = false; try { setTodayOverride('2027-02-30'); } catch { threw = true; }
+    assert(threw, '없는 날짜는 거부');
+    eq([addMonths('2026-12', 1), addMonths('2027-01', -1), addMonths('2026-01', -13)], ['2027-01', '2026-12', '2024-12'], 'addMonths');
+    eq([daysInMonth('2027-02'), daysInMonth('2028-02'), daysInMonth('2026-04')], [28, 29, 30], 'daysInMonth');
+
+    // ---------------------------------------------------------------- 샘플 데이터 (완료 기준)
+    section('샘플 데이터 (완료 기준)');
+    const sample = deepFreeze(buildSampleTransactions('2026-12-21', cats));
+    assert(sample.length >= 130 && sample.length <= 170, `샘플 약 150건 (${sample.length}건)`);
+    for (const month of ['2026-10', '2026-11', '2026-12']) {
+      const sm = R.getMonthlySummary(month, sample);
+      const bd = R.getCategoryBreakdown(month, sample, cats);
+      assert(sm.income - sm.expense === sm.balance, `${month} 총수입 − 총지출 = 잔액 (${sm.income} − ${sm.expense} = ${sm.balance})`);
+      near(bd.reduce((a, x) => a + x.percent, 0), 100, `${month} 대분야 비중 합 = 100%`);
+      eq(bd.reduce((a, x) => a + x.amount, 0), sm.expense, `${month} 대분야 금액 합 = 총지출`);
+      eq(bd.reduce((a, x) => a + x.count, 0), sm.expenseCount, `${month} 대분야 건수 합 = 지출 건수`);
+      eq(R.getDailyExpenses(month, sample).reduce((a, x) => a + x, 0), sm.expense, `${month} 일별 합 = 총지출`);
+      bd.forEach((x) => eq(x.subs.reduce((a, y) => a + y.amount, 0), x.amount, `${month} ${x.name} 소분야 합 = 대분야 금액`));
+    }
+
+    // ---------------------------------------------------------------- 성능 (PRD: 거래 5,000건에서 0.5초 이내)
+    section('성능');
+    const big5000 = [];
+    for (let k = 0; big5000.length < 5000; k += 1) {
+      const today = `${2020 + Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, '0')}-28`;
+      big5000.push(...buildSampleTransactions(today, cats));
+    }
+    big5000.length = 5000;
+    const t0 = performance.now();
+    const rep = R.getMonthlyReport(big5000[4000].date.slice(0, 7), big5000, cats);
+    const ms = performance.now() - t0;
+    assert(ms < 500, `거래 5,000건 월 리포트 ${ms.toFixed(1)}ms (< 500ms)`);
+    assert(rep.summary.expense > 0, '5,000건 중 해당 달 데이터 있음');
+
+    // ================================================================ 4단계: 절감 컨설팅
+    const subToCat = new Map(cats.flatMap((c) => c.subs.map((x) => [x.id, c.id])));
+    let seq2 = 0;
+    const tx2 = (type, date, amount, subId) => ({
+      id: `c_${++seq2}`, type, date, amount, subId, categoryId: subToCat.get(subId),
+      payment: null, memo: '', receiptThumb: null, createdAt: seq2,
+    });
+    const repeat = (n, fn) => Array.from({ length: n }, (_, i) => fn(i));
+    const day = (month, d) => `${month}-${String(d).padStart(2, '0')}`;
+
+    // 어떤 규칙에도 걸리지 않는 기본 달: 수입 300만, 지출 60만(6개 대분야 각 10만, 16.7%)
+    const neutralMonth = (m) => [
+      tx2('income', day(m, 25), 3_000_000, 'inc-salary-salary'),
+      tx2('expense', day(m, 3), 50_000, 'exp-food-grocery'), tx2('expense', day(m, 17), 50_000, 'exp-food-grocery'),
+      tx2('expense', day(m, 5), 50_000, 'exp-transport-fuel'), tx2('expense', day(m, 19), 50_000, 'exp-transport-fuel'),
+      tx2('expense', day(m, 7), 100_000, 'exp-living-daily'),
+      tx2('expense', day(m, 9), 100_000, 'exp-fashion-clothes'),
+      tx2('expense', day(m, 11), 100_000, 'exp-health-hospital'),
+      tx2('expense', day(m, 13), 100_000, 'exp-edu-books'),
+    ];
+    const base = ['2026-09', '2026-10', '2026-11'].flatMap(neutralMonth);
+    const ctxFor = (decExtra, { decBase = neutralMonth('2026-12'), settings = { emergencyFund: 0 } } = {}) => ({
+      transactions: deepFreeze([...base, ...decBase, ...decExtra]), categories: cats, settings, today: '2027-01-10',
+    });
+    const cardsOf = (ctx) => C.getSavingCards('2026-12', ctx).cards;
+    const ids = (ctx) => cardsOf(ctx).map((c) => c.id);
+    const card = (ctx, id) => cardsOf(ctx).find((c) => c.id === id);
+
+    section('절감 규칙 — 구조');
+    eq(C.RULES.map((r) => r.id), ['small-repeat', 'overweight', 'surge', 'subscription', 'delivery', 'deficit'], '규칙 6개, PRD 표 순서');
+    assert(C.RULES.every((r) => typeof r.id === 'string' && ['check', 'message', 'saving'].every((k) => typeof r[k] === 'function')), '각 규칙은 { id, check, message, saving }');
+    eq(ids(ctxFor([])), [], '기본 데이터에서는 카드 없음');
+
+    section('규칙: 소액 반복');
+    const cafe = (n, amount) => repeat(n, (i) => tx2('expense', day('2026-12', i + 1), amount, 'exp-food-cafe'));
+    assert(ids(ctxFor(cafe(10, 5_000))).includes('small-repeat'), '같은 소분야 10건·건당 5천 원 → 카드');
+    eq(card(ctxFor(cafe(10, 5_000)), 'small-repeat').saving, 25_000, '절감액 = 건수 절반 금액(5만 → 2.5만)');
+    assert(card(ctxFor(cafe(10, 5_000)), 'small-repeat').message.includes('카페·간식에 10번'), '문장에 소분야·건수');
+    assert(ids(ctxFor(cafe(10, 10_000))).includes('small-repeat'), '건당 정확히 1만 원 → 카드(이하)');
+    assert(!ids(ctxFor(cafe(9, 5_000))).includes('small-repeat'), '9건 → 카드 없음');
+    assert(!ids(ctxFor(cafe(10, 12_000))).includes('small-repeat'), '건당 1.2만 원 → 카드 없음');
+
+    section('규칙: 비중 과다');
+    const hobby = (amount) => [tx2('expense', '2026-12-20', amount, 'exp-culture-hobby')];
+    assert(ids(ctxFor(hobby(300_000))).includes('overweight'), '문화·여가 30만/90만(33%) → 카드');
+    eq(card(ctxFor(hobby(300_000)), 'overweight').saving, 75_000, '절감액 = 25%로 맞췄을 때 차액(30만 − 22.5만)');
+    eq(card(ctxFor(hobby(300_000)), 'overweight').goal, { categoryId: 'exp-culture', limit: 225_000 }, '목표 = 총지출의 25%');
+    assert(!ids(ctxFor(hobby(150_000))).includes('overweight'), '15만/75만(20%) → 카드 없음');
+
+    section('규칙: 급증');
+    const food = (each) => [tx2('expense', '2026-12-03', each, 'exp-food-grocery'), tx2('expense', '2026-12-17', each, 'exp-food-grocery')];
+    const decNoFood = neutralMonth('2026-12').filter((t) => t.subId !== 'exp-food-grocery');
+    assert(ids(ctxFor(food(65_000), { decBase: decNoFood })).includes('surge'), '식비 13만 vs 직전 3개월 평균 10만(+30%) → 카드');
+    eq(card(ctxFor(food(65_000), { decBase: decNoFood }), 'surge').saving, 30_000, '절감액 = 평균과의 차액');
+    assert(!ids(ctxFor(food(64_500), { decBase: decNoFood })).includes('surge'), '+29% → 카드 없음');
+    const fresh = { transactions: deepFreeze([...neutralMonth('2026-11').map((t) => ({ ...t, date: t.date })), ...neutralMonth('2026-12'), ...hobby(80_000)]), categories: cats, settings: {}, today: '2027-01-10' };
+    assert(!C.getSavingCards('2026-12', fresh).cards.some((c) => c.id === 'surge'), '직전 달에 없던 대분야(평균 0)는 급증으로 보지 않음');
+
+    section('규칙: 구독 점검');
+    const subs = (amounts) => amounts.map((a, i) => tx2('expense', day('2026-12', 5 + i), a, 'exp-culture-subscription'));
+    assert(ids(ctxFor(subs([15_000, 10_000, 12_000]))).includes('subscription'), '구독 3건 → 카드');
+    eq(card(ctxFor(subs([15_000, 10_000, 12_000])), 'subscription').saving, 10_000, '절감액 = 가장 작은 구독');
+    assert(card(ctxFor(subs([15_000, 10_000, 12_000])), 'subscription').message.startsWith('구독이 3개, 월 37,000원'), '문장');
+    assert(!ids(ctxFor(subs([15_000, 10_000]))).includes('subscription'), '구독 2건 → 카드 없음');
+
+    section('규칙: 배달 의존');
+    const delivery = (n) => repeat(n, (i) => tx2('expense', day('2026-12', 20 + i), 20_000, 'exp-food-delivery'));
+    assert(ids(ctxFor(delivery(2))).includes('delivery'), '배달 2/식비 4건(50%) → 카드');
+    eq(card(ctxFor(delivery(2)), 'delivery').saving, 12_000, '절감액 = 배달 금액 30%');
+    assert(!ids(ctxFor(delivery(1))).includes('delivery'), '배달 1/식비 3건(33%) → 카드 없음');
+
+    section('규칙: 적자');
+    const decIncome = (amount) => neutralMonth('2026-12').map((t) => (t.type === 'income' ? { ...t, amount } : t));
+    assert(ids(ctxFor([], { decBase: decIncome(500_000) })).includes('deficit'), '수입 50만 < 지출 60만 → 카드');
+    eq(card(ctxFor([], { decBase: decIncome(500_000) }), 'deficit').saving, 100_000, '절감액 = 적자 금액');
+    eq(card(ctxFor([], { decBase: decIncome(500_000) }), 'deficit').goal, { categoryId: 'all', limit: 500_000 }, '목표 = 총지출을 수입 이하로');
+    assert(!ids(ctxFor([], { decBase: decIncome(600_000) })).includes('deficit'), '수입 = 지출 → 카드 없음');
+
+    section('절감 카드 정렬·개수');
+    const many = ctxFor([...cafe(10, 5_000), ...hobby(300_000), ...subs([15_000, 10_000, 12_000]), ...delivery(3)]);
+    const manyFired = C.RULES.filter((r) => r.check(C.analyzeMonth('2026-12', many))).length;
+    assert(manyFired >= 4, `4개 이상 규칙 해당 (${manyFired}개)`);
+    eq(cardsOf(many).length, 3, '최대 3장');
+    const savings = cardsOf(many).map((c) => c.saving);
+    eq(savings, [...savings].sort((a, b) => b - a), '예상 절감액 큰 순');
+
+    section('데이터 2주 미만');
+    const shortRes = C.getSavingCards('2026-12', { categories: cats, settings: {}, today: '2027-01-10', transactions: deepFreeze([tx2('expense', '2026-12-25', 5_000, 'exp-food-cafe'), ...repeat(10, () => tx2('expense', '2026-12-26', 5_000, 'exp-food-cafe'))]) });
+    eq([shortRes.enough, shortRes.cards.length, shortRes.notice], [false, 0, '기록이 더 쌓이면 정확한 분석을 드릴게요.'], '12/25부터 7일치 → 안내 문구만');
+    const curShort = C.getSavingCards('2027-01', { transactions: deepFreeze(repeat(10, (i) => tx2('expense', day('2027-01', i + 1), 5_000, 'exp-food-cafe'))), categories: cats, settings: {}, today: '2027-01-10' });
+    eq([curShort.enough, curShort.data.dataDays], [false, 10], '이번 달 10일치 → 부족');
+    assert(C.getSavingCards('2026-12', ctxFor(cafe(10, 5_000))).enough, '9월부터 쌓인 기록 → 충분');
+
+    section('목표 달성 여부');
+    const goalCtx = (actual, today) => ({
+      transactions: deepFreeze([tx2('expense', '2027-01-05', actual, 'exp-food-grocery')]), categories: cats, settings: {}, today,
+      goals: [{ month: '2027-01', categoryId: 'exp-food', limit: 100_000 }, { month: '2027-01', categoryId: 'all', limit: 90_000 }],
+    });
+    eq(C.getGoalResults('2027-01', goalCtx(80_000, '2027-02-01')).map((g) => [g.name, g.status]), [['식비', 'achieved'], ['총지출', 'achieved']], '지난 달·한도 이하 → 달성');
+    eq(C.getGoalResults('2027-01', goalCtx(95_000, '2027-02-01')).map((g) => g.status), ['achieved', 'missed'], '총지출 한도 초과 → 미달성');
+    eq(C.getGoalResults('2027-01', goalCtx(80_000, '2027-01-20')).map((g) => g.status), ['in-progress', 'in-progress'], '진행 중인 달 → 진행 중');
+    eq(C.getGoalResults('2027-01', goalCtx(120_000, '2027-01-20')).map((g) => g.status), ['missed', 'missed'], '진행 중이어도 넘으면 미달성');
+
+    // ================================================================ 4단계: 전략 추천
+    // A: 저축률 5%, 대출이자 있음, 비상금 0 / B: 저축률 30%, 비상금 6개월, 대출 없음
+    const months3 = ['2026-10', '2026-11', '2026-12'];
+    const monthA = (m) => [
+      tx2('income', day(m, 25), 3_000_000, 'inc-salary-salary'),
+      tx2('expense', day(m, 1), 1_000_000, 'exp-housing-rent'),
+      tx2('expense', day(m, 27), 100_000, 'exp-finance-loan-interest'),
+      tx2('expense', day(m, 25), 100_000, 'exp-finance-insurance'),
+      tx2('expense', day(m, 10), 800_000, 'exp-food-grocery'),
+      tx2('expense', day(m, 12), 300_000, 'exp-transport-fuel'),
+      ...[15_000, 15_000, 15_000].map((a, i) => tx2('expense', day(m, 5 + i), a, 'exp-culture-subscription')),
+      tx2('expense', day(m, 15), 505_000, 'exp-living-daily'),
+    ];
+    const monthB = (m) => [
+      tx2('income', day(m, 25), 3_000_000, 'inc-salary-salary'),
+      tx2('expense', day(m, 1), 500_000, 'exp-housing-rent'),
+      tx2('expense', day(m, 10), 500_000, 'exp-food-grocery'),
+      tx2('expense', day(m, 12), 300_000, 'exp-transport-fuel'),
+      tx2('expense', day(m, 14), 300_000, 'exp-living-daily'),
+      tx2('expense', day(m, 16), 300_000, 'exp-culture-hobby'),
+      tx2('expense', day(m, 18), 200_000, 'exp-health-hospital'),
+    ];
+    const ctxA = { transactions: deepFreeze(months3.flatMap(monthA)), categories: cats, settings: { emergencyFund: 0 }, today: '2027-01-10' };
+    const ctxB = { transactions: deepFreeze(months3.flatMap(monthB)), categories: cats, settings: { emergencyFund: 12_600_000 }, today: '2027-01-10' };
+    const indA = C.getIndicators('2026-12', ctxA);
+    const indB = C.getIndicators('2026-12', ctxB);
+
+    section('분석 지표 7개');
+    eq(indA.months, months3, '최근 3개월 = 끝난 달 기준(10~12월)');
+    eq(C.getIndicators('2027-01', ctxA).months, months3, '진행 중인 1월이면 지난달까지');
+    eq([indA.avgIncome, indA.avgExpense], [3_000_000, 2_850_000], '월평균 수입·지출');
+    near(indA.savingsRate, 0.05, '저축률 A 5%');
+    near(indB.savingsRate, 0.3, '저축률 B 30%');
+    near(indA.fixedCostRatio, 1_245_000 / 2_850_000, '고정비 비율 = (주거·통신+금융+구독) ÷ 총지출');
+    eq(indA.incomeVolatility, 0, '수입 변동성(매달 같음) = 0');
+    const vol = C.getIndicators('2026-12', { ...ctxA, transactions: deepFreeze([...ctxA.transactions, tx2('income', '2026-11-28', 1_500_000, 'inc-side-freelance')]) });
+    near(vol.incomeVolatility, 1_500_000 / 3_500_000, '수입 변동성 = (최대−최소) ÷ 평균');
+    eq(indA.emergencyMonths, 0, '비상금 미입력 → 0개월');
+    near(indB.emergencyMonths, 6, '비상금 B = 1,260만 ÷ 210만 = 6개월');
+    eq([indA.hasLoanInterest, indB.hasLoanInterest], [true, false], '대출이자 여부');
+
+    section('전략 추천 (완료 기준)');
+    const recA = C.recommendStrategies(indA);
+    const recB = C.recommendStrategies(indB);
+    eq([recA.length, recB.length], [5, 5], '항상 5개');
+    assert(JSON.stringify(recA.map((r) => r.id)) !== JSON.stringify(recB.map((r) => r.id)), `A와 B 추천이 다르다 — A: ${recA.map((r) => r.name).join(', ')} / B: ${recB.map((r) => r.name).join(', ')}`);
+    eq(recA.map((r) => r.id).sort(), ['budget-50-30-20', 'emergency-fund', 'fixed-cost-diet', 'loan-first', 'pay-yourself-first'], 'A: 비상금·대출 상환·선저축·50/30/20·고정비');
+    assert(recA.every((r) => r.matched), 'A: 5개 모두 조건 충족');
+    eq(recB.filter((r) => r.matched).map((r) => r.id).sort(), ['dca-investing', 'goal-savings', 'tax-advantaged'], 'B 조건 충족: 목표별 적금·세제혜택·분산투자');
+    eq(recB.slice(3).map((r) => [r.id, r.matched]), [['emergency-fund', false], ['loan-first', false]], 'B: 모자란 2개는 표 순서로 채움');
+    assert(!recA.some((r) => r.id === 'dca-investing'), 'A(대출 있음)에는 분산투자 없음');
+    assert(recA.find((r) => r.id === 'pay-yourself-first').reason.includes('저축률이 5%'), '추천 이유는 내 데이터 기반 문장');
+    assert([...recA, ...recB].every((r) => r.total12 === r.monthly * 12), '12개월 후 = 월 실천 금액 × 12 (원금)');
+    eq(recA.find((r) => r.id === 'pay-yourself-first').monthly, 600_000, '선저축 월 금액 = 수입의 20%');
+
+    section('직접 정한 전략');
+    eq(C.evaluateCustomStrategy({ target: 6_000_000, months: 12 }, indB).level, 'feasible', '월 50만 ≤ 평균 잔액 90만×70% → 실현 가능');
+    eq(C.evaluateCustomStrategy({ target: 10_800_000, months: 12 }, indB).level, 'tight', '월 90만 = 평균 잔액 → 빠듯함');
+    const hard = C.evaluateCustomStrategy({ target: 12_000_000, months: 12 }, indB);
+    eq([hard.level, hard.shortfall], ['hard', 100_000], '월 100만 > 90만 → 어려움, 부족분 10만');
+    eq(C.evaluateCustomStrategy({ target: 1_000_000, months: 10 }, { avgBalance: -50_000 }).level, 'hard', '잔액 적자 → 어려움');
+
+    section('내 전략 진행률');
+    const sA = { id: 's', name: 't', target: 1_200_000, months: 12, startMonth: '2026-10', monthly: 100_000 };
+    const pA = C.getStrategyProgress(sA, '2026-12', ctxA);
+    eq([pA.elapsed, pA.saved, pA.ratio], [3, 450_000, 0.375], '3개월 누적 잔액 45만 / 120만');
+    eq(C.getStrategyProgress(sA, '2026-09', ctxA).started, false, '시작 달 전 → 시작 전');
+    eq(C.getStrategyProgress(sA, '2026-12', ctxB).ratio, 1, '목표 초과 → 100%');
+
+    section('금지 표현');
+    const texts = [C.DISCLAIMER, ...C.STRATEGIES.flatMap((x) => [x.name, x.detail])];
+    assert(texts.every((x) => !/\d+(\.\d+)?\s*%/.test(x)), '전략 설명·고지에 수익률·금리 같은 % 수치 없음');
+    assert(texts.every((x) => !/(은행|증권사|카드사|생명|화재|한도|연\s?\d)/.test(x)), '금융사·세액공제 한도·연 금리 표현 없음');
+    eq(C.DISCLAIMER, '이 추천은 가계부 기록에 따른 일반 정보이며 금융 자문이 아닙니다. 특정 상품 가입 전에는 금융기관의 상품 설명을 확인하세요.', 'PRD 고지 문구 그대로');
+
+
+    // ================================================================ 5단계: 영수증 추출 (parseReceiptText)
+    const rOpts = { today: '2026-12-21', categories: cats, merchantMap: {}, lastUsed: null };
+    const parse = (text, extra = {}) => RC.parseReceiptText(text, { ...rOpts, ...extra });
+
+    section('영수증: 날짜 형식');
+    eq(parse('GS25 역삼점\n2026-12-03 14:22\n합계 3,500').date, '2026-12-03', 'YYYY-MM-DD');
+    eq(parse('CU 강남점\n판매일 2026.11.28 09:10:33\n합계 4,200').date, '2026-11-28', 'YYYY.MM.DD');
+    eq(parse('세븐일레븐\n26/10/05 21:03\n합계 1,800').date, '2026-10-05', 'YY/MM/DD');
+    eq(parse('이마트24\n2026년 9월 7일\n합계 2,000').date, '2026-09-07', 'YYYY년 M월 D일(추가 허용)');
+    const noDate = parse('미니스톱\n합계 2,500');
+    eq([noDate.date, noDate.found.date], ['2026-12-21', false], '날짜 없음 → 오늘, 못 찾음 표시');
+    eq(parse('상점\n2026-13-45\n합계 1,000').found.date, false, '없는 날짜(13월 45일)는 무시');
+    eq(parse('상점\nTEL 02-123-4567\n합계 1,000').found.date, false, '전화번호를 날짜로 읽지 않음');
+
+    section('영수증: 금액');
+    const gs25 = `GS25 역삼점
+사업자 123-45-67890
+TEL 02-555-1234
+2026-12-03 14:22:05 POS:01
+삼각김밥참치        1,500
+바나나우유          1,700
+생수500ml           2  1,800
+과세물품가액        4,545
+부가세                455
+합계               5,000
+신용카드 승인       5,000
+카드번호 1234-56**-****-7890`;
+    const g = parse(gs25);
+    eq(g.amount, 5000, '"합계" 옆 숫자(부가세·상품·사업자번호보다 우선)');
+    eq(parse('카페\n합 계 : 12,300원').amount, 12300, '"합 계"처럼 띄어 써도 인식, "원" 붙어도 인식');
+    eq(parse('마트\n총액 18,000\n결제금액 16,200\n할인 1,800').amount, 16200, '"결제금액"이 "총액"보다 우선');
+    eq(parse('식당\n받을금액\n27,000').amount, 27000, '키워드 다음 줄의 숫자');
+    const noTotal = parse('동네슈퍼\n2026-12-01\n사과 3,000\n라면 4,500원\n우유 2,800\n카드 1234-5678-9012-3456\n12345678');
+    eq([noTotal.amount, noTotal.found.amount], [4500, true], '"합계" 없음 → 가장 큰 원 단위 숫자(카드번호·승인번호 제외)');
+    const noAmount = parse('영수증\n감사합니다');
+    eq([noAmount.amount, noAmount.found.amount], [null, false], '숫자 없음 → 빈칸 + 못 찾음 표시');
+
+    section('영수증: 상호·카테고리·결제수단');
+    eq(g.merchant, 'GS25 역삼점', '첫 3줄 중 숫자 비율이 가장 낮은 줄');
+    eq(parse('[영수증]\n스타벅스 강남R점\n2026-12-01\n합계 6,500').merchant, '스타벅스 강남R점', '"영수증" 머리글 줄은 건너뜀');
+    eq(parse('12345\n2026-12-01\n000-00').merchant, null, '숫자뿐이면 상호 빈칸');
+    const misread = parse('6525 역삼점\n사업자 123-45-67890\nTEL 02-555-1234\n합계 5,000');
+    eq([misread.merchant, misread.subId], ['6525 역삼점', 'exp-food-grocery'], 'OCR이 GS25를 6525로 읽어도 상호·편의점 인식(실제 인식 결과)');
+    eq(parse('상점\n합계 16525').subId, null, '가격 16525는 GS25로 보지 않음');
+    eq([g.categoryId, g.subId, g.found.category], ['exp-food', 'exp-food-grocery', true], '편의점 → 식비>식료품');
+    eq(parse('스타벅스 강남R점\n합계 6,500').subId, 'exp-food-cafe', '카페·커피 → 식비>카페·간식');
+    eq(parse('메가커피 역삼\n합계 2,000').subId, 'exp-food-cafe', '커피 키워드');
+    eq(parse('SK에너지 행복주유소\n합계 50,000').subId, 'exp-transport-fuel', '주유 → 교통>주유');
+    const last = { categoryId: 'exp-culture', subId: 'exp-culture-hobby' };
+    const unknown = parse('무명상점\n합계 9,000', { lastUsed: last });
+    eq([unknown.subId, unknown.categorySource, unknown.found.category], ['exp-culture-hobby', 'last', false], '사전에 없으면 직전 사용 카테고리');
+    const learned = parse('GS25 역삼점\n합계 5,000', { merchantMap: { 'gs25역삼점': 'exp-living-daily' } });
+    eq([learned.subId, learned.categorySource], ['exp-living-daily', 'learned'], '학습한 상호 매핑이 사전보다 우선');
+    eq(parse('스타벅스 강남R점\n합계 1', { merchantMap: { '스타벅스': 'exp-events-gift' } }).subId, 'exp-events-gift', '학습 키가 상호에 포함되면 적용(PRD 예시 키 "스타벅스")');
+    eq(parse('상점\n합계 1', { merchantMap: { '상점': 'no-such-sub' } }).categorySource, null, '없어진 소분야로의 매핑은 무시');
+    eq(g.payment, 'card', '"신용" → 신용카드');
+    eq(parse('상점\n체크카드 승인\n합계 1,000').payment, 'debit', '"체크" → 체크카드');
+    eq(parse('상점\n현금영수증(소득공제)\n합계 1,000').payment, 'cash', '"현금" → 현금');
+    eq([parse('상점\n합계 1,000').payment, parse('상점\n합계 1,000').found.payment], [null, false], '결제수단 없음 → 빈칸');
+    eq(RC.normalizeMerchant(' Starbucks  Coffee '), 'starbuckscoffee', '상호 정규화(공백 제거·소문자)');
+    eq(parse('').found, { amount: false, date: false, merchant: false, category: false, payment: false }, '빈 텍스트에서도 오류 없이 동작');
+
+    // ================================================================ 5단계: 월 1회 백업 알림
+    section('백업 알림');
+    const txs1 = [{ date: '2026-11-01' }];
+    eq(getBackupDue({ settings: {}, transactions: [], today: '2026-12-21' }).due, false, '기록이 없으면 알리지 않음');
+    eq(getBackupDue({ settings: {}, transactions: txs1, today: '2026-11-30' }).due, false, '첫 기록 후 29일: 아직');
+    eq(getBackupDue({ settings: {}, transactions: txs1, today: '2026-12-01' }).due, true, '첫 기록 후 30일, 백업 없음: 알림');
+    eq(getBackupDue({ settings: { lastBackupAt: '2026-12-10' }, transactions: txs1, today: '2026-12-21' }).due, false, '최근 백업 11일 전: 알리지 않음');
+    eq(getBackupDue({ settings: { lastBackupAt: '2026-11-10' }, transactions: txs1, today: '2026-12-21' }), { due: true, lastBackupAt: '2026-11-10', daysSinceBackup: 41 }, '백업 41일 전: 알림');
+    eq(getBackupDue({ settings: { lastBackupAt: '2026-11-10', backupReminderAt: '2026-12-20' }, transactions: txs1, today: '2026-12-21' }).due, false, '"다음 달에"를 누르면 30일 미룸');
+
+
+    // ================================================================ 가구 구성원·개인/공동
+    section('가구: 범위별 거래');
+    const two = { emergencyFund: 6_000_000, household: { members: [{ id: 'm1', name: '지민' }, { id: 'm2', name: '서준' }] } };
+    const one = { emergencyFund: 6_000_000 };
+    const own = (o, x) => ({ ...x, owner: o });
+    const hhTx = deepFreeze([
+      own('m1', tx2('income', '2026-11-25', 3_000_000, 'inc-salary-salary')),
+      own('m2', tx2('income', '2026-11-25', 2_000_000, 'inc-salary-salary')),
+      own('shared', tx2('expense', '2026-11-01', 1_000_000, 'exp-housing-rent')),
+      own('shared', tx2('expense', '2026-11-10', 200_000, 'exp-housing-electric')),
+      tx2('expense', '2026-11-12', 100_000, 'exp-food-grocery'), // owner 없음 → 공동
+      ...repeat(12, (i) => own('m1', tx2('expense', day('2026-11', i + 1), 5_000, 'exp-food-cafe'))),
+      own('m2', tx2('expense', '2026-11-20', 400_000, 'exp-fashion-clothes')),
+    ]);
+    eq(HH.ownerOf({}), 'shared', '소유가 없으면 공동');
+    eq(HH.householdSize(two), 2, '가구 인원 수');
+    eq(HH.householdSize(one), 1, '설정이 없으면 1명');
+    eq(HH.ruleTransactions(hhTx, 'household', one).length, hhTx.length, '1명: 가구 규칙은 모든 거래');
+    eq(HH.ruleTransactions(hhTx, 'household', two).filter((t) => t.type === 'expense').length, 3, '2명: 가구 규칙은 공동 지출만');
+    eq(HH.ruleTransactions(hhTx, 'm1', two).length, 13, '개인 규칙은 본인 거래만');
+    const m1Budget = HH.budgetTransactions(hhTx, 'm1', two);
+    const m1Sum = R.getMonthlySummary('2026-11', m1Budget);
+    eq([m1Sum.income, m1Sum.expense], [3_000_000, 60_000 + 650_000], '개인 예산 = 본인 + 공동 1/2');
+    eq(R.getMonthlySummary('2026-11', HH.budgetTransactions(hhTx, 'household', two)).expense, 1_760_000, '가구 예산 = 전체');
+    eq(HH.scopedEmergencyFund(two, 'm2'), 3_000_000, '개인 비상금 = 1/N');
+    eq(HH.normalizeScope('m9', two), 'household', '없는 구성원 범위는 가구로');
+    const hb = HH.getHouseholdBreakdown('2026-11', hhTx, two);
+    eq([hb.shared, hb.total, hb.perPerson], [1_300_000, 1_760_000, 880_000], '가구 구성별: 공동·전체·1인당');
+    eq(hb.members.map((m) => [m.name, m.personal, m.withShare]), [['지민', 60_000, 710_000], ['서준', 400_000, 1_050_000]], '구성원별 개인·공동 몫 포함');
+
+    section('가구: 개인 추천 vs 가구 공동 추천');
+    const hctx = (scope, settings = two) => ({ transactions: hhTx, categories: cats, settings, today: '2026-12-10', scope });
+    const ids2 = (scope, settings) => C.getSavingCards('2026-11', hctx(scope, settings)).cards.map((c) => c.id);
+    assert(ids2('m1').includes('small-repeat'), '지민 개인: 카페 12번 → 소액 반복 카드', ids2('m1'));
+    assert(!ids2('household').includes('small-repeat'), '가구 공동 카드에는 개인 카페 지출이 안 들어감', ids2('household'));
+    assert(ids2('household').includes('overweight'), '가구 공동: 주거·통신 비중 과다', ids2('household'));
+    assert(!ids2('m2').includes('deficit'), '서준 개인: 수입 200만 − (40만 + 공동 65만) → 적자 아님', ids2('m2'));
+    const iM1 = C.getIndicators('2026-11', hctx('m1'));
+    const iHH = C.getIndicators('2026-11', hctx('household'));
+    eq([iHH.avgIncome, iM1.avgIncome], [5_000_000, 3_000_000], '지표: 가구 수입 vs 개인 수입');
+    near(iM1.emergencyMonths, 3_000_000 / 710_000, '개인 비상금 개월 = (비상금/2) ÷ 개인 지출', 1e-6);
+    const recHH = C.recommendStrategies(iHH).map((r) => r.id).join();
+    const recM2 = C.recommendStrategies(C.getIndicators('2026-11', hctx('m2'))).map((r) => r.id).join();
+    assert(recHH !== recM2, '가구 추천과 개인 추천이 다르게 나옴', `${recHH} / ${recM2}`);
+    eq(ids2('household', one), C.getSavingCards('2026-11', { ...hctx(undefined, one) }).cards.map((c) => c.id), '1명이면 기존과 같음');
+    const goals = [{ month: '2026-11', categoryId: 'all', limit: 1_000_000, scope: 'm2' }, { month: '2026-11', categoryId: 'all', limit: 1_000_000 }];
+    eq(C.getGoalResults('2026-11', { ...hctx('household'), goals }).map((g) => [g.scope, g.actual, g.status]),
+      [['m2', 1_050_000, 'missed'], ['household', 1_760_000, 'missed']], '목표 달성은 목표의 범위 기준');
+
+    section('달력');
+    const dec = buildMonthGrid('2026-12');
+    eq([dec.length, dec[0].slice(0, 3), dec[0][2], dec[4][4]], [5, [null, null, '2026-12-01'], '2026-12-01', '2026-12-31'], '2026년 12월: 화요일 시작, 5주');
+    eq(buildMonthGrid('2026-02').flat().filter(Boolean).length, 28, '2월 28일');
+    assert(buildMonthGrid('2027-05').every((w) => w.length === 7), '주마다 7칸');
+    eq([compactWon(4500), compactWon(12_500), compactWon(125_000), compactWon(1_250_000), compactWon(120_000_000)], ['4,500', '1.3만', '12.5만', '125만', '1.2억'], '달력 금액 줄여 쓰기');
+
+
+    // ================================================================ 계산기
+    section('계산기');
+    const run = (keys) => keys.reduce((st, k) => CALC.press(st, k), CALC.createCalculator());
+    const val = (expr) => CALC.evaluate(expr).value;
+    eq(val('12000+3500'), 15500, '덧셈');
+    eq(val('10000−2500×2'), 5000, '곱셈을 먼저 계산');
+    eq(val('100÷4+1'), 26, '나눗셈 먼저');
+    eq(val('0.1+0.2'), 0.3, '부동소수 오차 정리');
+    eq(val('50000×10%'), 5000, '퍼센트');
+    eq(val('−500+2000'), 1500, '맨 앞 음수');
+    eq(val('1200+'), 1200, '끝 연산자는 무시');
+    eq(CALC.evaluate('5÷0').error, '0으로 나눌 수 없어요.', '0으로 나누기 안내');
+    eq(CALC.evaluate('').value, null, '빈 식');
+    eq(CALC.tokenize('12,000*3-1/2'), ['12000', '×', '3', '−', '1', '÷', '2'], '키보드 연산자도 인식');
+    eq(run(['1', '2', '0', '0', '0', '+', '3', '5', '0', '0', '=']).expr, '15500', '키 입력 → = 결과');
+    eq(run(['5', '+', '×', '2', '=']).result, 10, '연산자를 연달아 누르면 마지막 것으로 교체');
+    eq(run(['0', '0', '7']).expr, '7', '앞자리 0 정리');
+    eq(run(['1', '.', '.', '5']).expr, '1.5', '소수점은 한 번만');
+    eq(run(['9', '9', '=', '3']).expr, '3', '= 다음 숫자는 새 계산');
+    eq(run(['9', '9', '=', '+', '1', '=']).result, 100, '= 다음 연산자는 이어서 계산');
+    eq(run(['1', '2', '3', '⌫']).expr, '12', '한 글자 지우기');
+    eq(run(['1', '2', 'C']).expr, '', '모두 지우기');
+    eq(run(['1', '0', '−', '2', '5', '=']).expr, '−15', '음수 결과');
+    eq(run(['1', '0', '−', '2', '5', '=', '+', '5', '=']).result, -10, '음수 결과에 이어서 계산');
+    eq(CALC.formatExpr('1234567.5+1000'), '1,234,567.5+1,000', '표시용 쉼표');
+    eq(CALC.amountFrom(run(['1', '0', '÷', '3', '='])), 3, '입력 금액은 반올림한 원 단위');
+    eq(CALC.amountFrom(run(['0'])), null, '0원은 입력에 쓸 수 없음');
+    eq(CALC.amountFrom(run(['5', '÷', '0', '='])), null, '0으로 나눈 식은 입력에 쓸 수 없음');
+
+    // ================================================================ 사업 장부(회계)
+    section('장부: 부가세 나누기');
+    eq(LG.splitVat(11000), { supply: 10000, vat: 1000, total: 11000 }, '11,000원 과세 → 공급가 10,000 + 부가세 1,000');
+    eq(LG.splitVat(10000), { supply: 9091, vat: 909, total: 10000 }, '10,000원 과세 → 부가세 909 (10/110 반올림)');
+    eq(LG.splitVat(5000, 'exempt'), { supply: 5000, vat: 0, total: 5000 }, '면세는 부가세 0');
+
+    section('장부: 입력 검증');
+    {
+      const n = LG.normalizeEntry({ kind: 'purchase', date: '2026-12-01', amount: '33,000', accountId: 'supplies', evidence: 'card' });
+      eq([n.amount, n.vat, n.vatType], [33000, 3000, 'taxable'], '쉼표 금액·부가세 자동 계산');
+      eq(LG.normalizeEntry({ kind: 'purchase', date: '2026-12-01', amount: 33000, accountId: 'supplies', vat: '2,990' }).vat, 2990, '세금계산서 부가세 직접 입력');
+      eq(LG.normalizeEntry({ kind: 'sales', date: '2026-12-01', amount: 5000, accountId: 'sales-goods', vatType: 'exempt', vat: 400 }).vat, 0, '면세면 입력한 부가세 무시');
+      const err = (input) => { try { LG.normalizeEntry(input); return null; } catch (e) { return e.field; } };
+      eq(err({ kind: 'sales', date: '2026-12-01', amount: 1000, accountId: 'rent' }), 'accountId', '매출에 비용 계정과목 → 오류');
+      eq(err({ kind: 'sales', date: '2026-02-30', amount: 1000, accountId: 'sales-goods' }), 'date', '없는 날짜 → 오류');
+      eq(err({ kind: 'sales', date: '2026-12-01', amount: 0, accountId: 'sales-goods' }), 'amount', '0원 → 오류');
+      eq(err({ kind: 'sales', date: '2026-12-01', amount: 1000, accountId: 'sales-goods', vat: 1000 }), 'vat', '부가세 ≥ 합계 → 오류');
+      eq(err({ kind: 'x', date: '2026-12-01', amount: 1000, accountId: 'sales-goods' }), 'kind', '구분 없음 → 오류');
+    }
+
+    section('장부: 손익·부가세 집계');
+    {
+      const E = (kind, date, amount, accountId, extra = {}) => ({ id: `${kind}${date}${amount}`, ...LG.normalizeEntry({ kind, date, amount, accountId, ...extra }), createdAt: 1 });
+      const list = [
+        E('sales', '2026-10-05', 1100000, 'sales-service', { evidence: 'tax-invoice' }),
+        E('sales', '2026-11-05', 550000, 'sales-goods', { evidence: 'card' }),
+        E('sales', '2026-11-20', 200000, 'sales-other', { vatType: 'exempt' }),
+        E('purchase', '2026-10-10', 330000, 'cogs', { evidence: 'tax-invoice' }),
+        E('purchase', '2026-11-10', 110000, 'entertainment', { evidence: 'card' }),
+        E('purchase', '2026-12-10', 22000, 'supplies', { evidence: 'simple' }),
+        E('purchase', '2026-12-15', 500000, 'salary', { vatType: 'exempt', evidence: 'none' }),
+        E('sales', '2027-01-02', 99000, 'sales-goods'),
+      ];
+      const q4 = LG.periodRange('quarter', '2026-Q4');
+      eq([q4.from, q4.to, q4.months.length], ['2026-10-01', '2026-12-31', 3], '4분기 = 10/1~12/31');
+      eq(q4.note.includes('2기 확정'), true, '4분기는 부가세 2기 확정');
+      const inQ = LG.listEntries({ from: q4.from, to: q4.to }, list);
+      eq(inQ.length, 7, '기간 밖 거래 제외');
+      const s = LG.summarizeEntries(inQ);
+      eq([s.sales.supply, s.sales.vat], [1700000, 150000], '매출 공급가액·매출세액');
+      eq([s.vat.input, s.vat.nonDeductible], [30000, 12000], '공제 30,000 · 불공제 12,000(접대비·간이영수증)');
+      eq(s.vat.payable, 120000, '납부 예상 = 150,000 − 30,000');
+      eq(s.cost, 932000, '비용 = 공급가액 + 불공제 세액');
+      eq(s.profit, 768000, '이익 = 매출 − 비용');
+      eq(LG.byAccount(inQ, 'purchase')[0].name, '급여', '계정과목별: 합계 큰 순');
+      const months = LG.byMonth(inQ, q4.months);
+      eq(months.map((m) => m.sales), [1000000, 700000, 0], '월별 매출');
+      eq(months.reduce((a, m) => a + m.profit, 0), s.profit, '월별 이익 합 = 분기 이익');
+      eq(LG.summarizeEntries([E('purchase', '2026-12-01', 220000, 'cogs', { evidence: 'tax-invoice' })]).vat.payable, -20000, '매입만 있으면 환급 예상(음수)');
+    }
+
+    section('장부: 기간 이동');
+    eq(LG.shiftPeriod('month', '2026-12', 1), '2027-01', '12월 다음 = 다음 해 1월');
+    eq(LG.shiftPeriod('quarter', '2026-Q1', -1), '2025-Q4', '1분기 이전 = 전년 4분기');
+    eq(LG.shiftPeriod('year', '2026', 1), '2027', '연간 이동');
+    eq(LG.periodOf('quarter', '2026-08-15'), '2026-Q3', '8월은 3분기');
+    eq(LG.periodRange('month', '2026-02').to, '2026-02-28', '2월 말일');
+    eq(LG.periodRange('year', '2026').months.length, 12, '연간 12개월');
+
+    section('장부: CSV');
+    {
+      const csv = LG.csvText(['a', 'b'], [['x,y', 'say "hi"'], ['=SUM(A1)', 1000], ['-5', -5]]);
+      eq(csv.startsWith('\uFEFF'), true, 'UTF-8 BOM(엑셀 한글)');
+      eq(csv.split('\r\n')[1], '"x,y","say ""hi"""', '쉼표·따옴표 이스케이프');
+      eq(csv.split('\r\n')[2], "'=SUM(A1),1000", '수식 주입 방지');
+      eq(csv.split('\r\n')[3], "'-5,-5", '글자 "-5"는 막고 숫자 -5는 그대로');
+      const line = LG.ledgerCSV([{ id: 'x', ...LG.normalizeEntry({ kind: 'purchase', date: '2026-12-01', amount: 11000, accountId: 'entertainment', evidence: 'card', vendor: '한식당' }) }]).split('\r\n')[1];
+      eq(line, '2026-12-01,매입·비용,접대비,한식당,카드 매출전표,과세,10000,1000,11000,불공제,', '장부 CSV 한 줄');
+    }
+
+    // ---------------------------------------------------------------- 결과
+    const failed = results.filter((r) => !r.ok);
+    const summary = document.getElementById('summary');
+    summary.textContent = failed.length ? `${failed.length}개 실패 / 전체 ${results.length}개` : `모두 통과 — ${results.length}개`;
+    summary.className = failed.length ? 'fail' : 'ok';
+    document.title = `${failed.length ? 'FAIL' : 'PASS'} ${results.length - failed.length}/${results.length} · 가계부 테스트`;
+
+    const groups = [...new Set(results.map((r) => r.group))];
+    document.getElementById('results').append(...groups.map((g) => {
+      const box = document.createElement('section');
+      const h = document.createElement('h2'); h.textContent = g;
+      const ul = document.createElement('ul');
+      for (const r of results.filter((x) => x.group === g)) {
+        const li = document.createElement('li');
+        li.className = r.ok ? 'pass' : 'fail';
+        li.textContent = `${r.ok ? '✓' : '✗'} ${r.name}${r.detail ? ` — ${r.detail}` : ''}`;
+        ul.append(li);
+      }
+      box.append(h, ul);
+      return box;
+    }));
+    console.log(failed.length ? `테스트 ${failed.length}개 실패` : `테스트 ${results.length}개 모두 통과`);
+    window.__testResults = { total: results.length, failed };
+  </script>
+</body>
+</html>

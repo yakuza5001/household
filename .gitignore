@@ -1,0 +1,5 @@
+PRD.md
+*.png
+!icons/*.png
+profile/
+.claude/

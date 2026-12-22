@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f8a5b">
+  <meta name="description" content="개인·가구 가계부와 사업 장부(부가세·손익)를 한곳에서. 데이터는 내 기기에만 저장됩니다.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="가계부">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>가계부</title>
+  <meta name="claude:search" content="개인·가구 가계부 겸 사업 장부 웹앱. 수입과 지출을 달력과 목록으로 기록하고, 매출·매입의 부가세와 손익을 월·분기·연간으로 집계해 CSV로 내보내며, 월말 리포트와 절감 컨설팅, 저축 전략, 계산기, 영수증 글자 인식을 제공합니다. 흰 카드와 초록 포인트의 차분한 모바일 금융 앱 스타일입니다. 데이터는 이 브라우저에만 저장됩니다.">
+  <!-- 글꼴: Pretendard (SIL OFL, 버전 고정 + 무결성 검사). 못 불러오면 시스템 글꼴 -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css"
+        integrity="sha384-uR1wgObmx89ZQ4VVXHdzjbDJZ1PvBK01K+E3GebmaBKdZ87qRJvBWPoPbzWeEd5T" crossorigin="anonymous">
+  <link rel="stylesheet" href="css/style.css">
+  <!-- 차트: Chart.js (CDN, 버전 고정 + 무결성 검사). 불러오지 못하면 목록·표로 대신 보여준다. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js"
+          integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE"
+          crossorigin="anonymous"></script>
+  <!-- 영수증 글자 인식: Tesseract.js (CDN, 버전 고정 + 무결성 검사). 언어 데이터는 첫 스캔 때 내려받는다. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js"
+          integrity="sha384-2BQ3U3OdKOb0Uczxqr41I9UvZkzr4V9Hv8uSzMMZAlmhsFClvdZX5wi5fDCzG+tM"
+          crossorigin="anonymous"></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-side header-left"></div>
+    <h1 class="app-title" id="screen-title">나의 한달</h1>
+    <div class="header-side header-right">
+      <a class="header-icon" href="#setup" id="header-settings" aria-label="설정">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6l1.6 1.3-2 3.4-1.9-.7a7.6 7.6 0 0 1-2 1.2L15.8 20h-4l-.3-1.7a7.6 7.6 0 0 1-2-1.2l-1.9.7-2-3.4 1.6-1.3a7.8 7.8 0 0 1 0-2.2L5.6 9.6l2-3.4 1.9.7a7.6 7.6 0 0 1 2-1.2L11.8 4h4l.3 1.7a7.6 7.6 0 0 1 2 1.2l1.9-.7 2 3.4-1.6 1.3a7.8 7.8 0 0 1 0 2.2z"/></svg>
+      </a>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- 홈 -->
+    <section class="screen" id="screen-home" data-tab="home" aria-labelledby="tab-home" hidden></section>
+
+    <!-- 내역 -->
+    <section class="screen" id="screen-transactions" data-tab="transactions" aria-labelledby="tab-transactions" hidden></section>
+
+    <!-- 리포트 -->
+    <section class="screen" id="screen-report" data-tab="report" aria-labelledby="tab-report" hidden></section>
+
+    <!-- 사업 장부(설정에서 켰을 때) -->
+    <section class="screen" id="screen-ledger" data-tab="ledger" aria-labelledby="tab-ledger" hidden></section>
+
+    <!-- 설정 -->
+    <section class="screen" id="screen-settings" data-tab="settings" aria-labelledby="tab-settings" hidden>
+      <div class="card" id="category-settings"></div>
+      <div id="settings-extra" class="screen-stack"></div>
+
+      <div class="card">
+        <h2 class="card-title">데이터 백업</h2>
+        <p class="card-desc">모든 데이터는 이 브라우저에만 저장됩니다. 브라우저 데이터를 지우면 함께 사라지니 주기적으로 백업해 주세요.</p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary" id="btn-export">백업 내보내기</button>
+          <button type="button" class="btn" id="btn-import">백업 가져오기</button>
+        </div>
+        <input type="file" id="input-import" accept="application/json,.json" hidden>
+        <p class="card-desc" id="backup-status"></p>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">저장 공간 사용량</h2>
+        <div class="usage">
+          <div class="usage-bar" role="progressbar" aria-label="저장 공간 사용량"
+               aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="usage-bar">
+            <div class="usage-fill" id="usage-fill"></div>
+          </div>
+          <p class="usage-text" id="usage-text">계산 중…</p>
+        </div>
+        <p class="card-desc">브라우저 저장 공간은 보통 약 5MB입니다. 영수증 이미지는 장당 약 20~40KB를 사용합니다.</p>
+      </div>
+
+      <!-- 개발용: 리포트 확인을 위한 샘플 데이터 (URL에 ?dev=1이 있을 때만 표시) -->
+      <div class="card card-dev" id="dev-tools" hidden>
+        <h2 class="card-title">개발용 샘플 데이터 <span class="badge">?dev=1</span></h2>
+        <p class="card-desc">최근 3개월(오늘까지) 거래 약 150건을 넣어요. 샘플만 따로 지울 수 있고, 직접 입력한 거래에는 영향이 없어요.</p>
+        <div class="btn-row">
+          <button type="button" class="btn" id="btn-sample-add">샘플 데이터 넣기</button>
+          <button type="button" class="btn" id="btn-sample-remove">샘플 데이터 지우기</button>
+        </div>
+        <p class="card-desc" id="sample-status"></p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tab-bar" aria-label="주요 화면">
+    <a class="tab" id="tab-home" href="#home" data-tab="home">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span>홈</span>
+    </a>
+    <a class="tab" id="tab-transactions" href="#transactions" data-tab="transactions">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg>
+      <span>내역</span>
+    </a>
+    <a class="tab" id="tab-report" href="#report" data-tab="report">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10h3v10zm6.5 0V4h3v16zM17 20v-7h3v7z"/></svg>
+      <span>리포트</span>
+    </a>
+    <a class="tab" id="tab-ledger" href="#ledger" data-tab="ledger" hidden>
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5zm2 2v14h10V7h-2V5zm2 4h6v2H9zm0 4h6v2H9z"/></svg>
+      <span>장부</span>
+    </a>
+    <a class="tab" id="tab-settings" href="#setup" data-tab="settings">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6l1.6 1.3-2 3.4-1.9-.7a7.6 7.6 0 0 1-2 1.2L15.8 20h-4l-.3-1.7a7.6 7.6 0 0 1-2-1.2l-1.9.7-2-3.4 1.6-1.3a7.8 7.8 0 0 1 0-2.2L5.6 9.6l2-3.4 1.9.7a7.6 7.6 0 0 1 2-1.2L11.8 4h4l.3 1.7a7.6 7.6 0 0 1 2 1.2l1.9-.7 2 3.4-1.6 1.3a7.8 7.8 0 0 1 0 2.2z"/></svg>
+      <span>설정</span>
+    </a>
+  </nav>
+
+  <!-- 빠른 지출 입력 (홈·내역에서 보임) -->
+  <button type="button" class="fab" id="fab-add" aria-label="지출 추가" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+  </button>
+
+  <!-- 영수증 사진: 모바일은 카메라, PC는 파일 선택 -->
+  <input type="file" id="input-receipt" accept="image/*" capture="environment" hidden aria-label="영수증 사진 선택">
+
+  <div class="toast" id="toast" role="status" aria-live="polite" popover="manual" hidden></div>
+
+  <noscript>
+    <p class="noscript">이 앱은 자바스크립트가 필요합니다.</p>
+  </noscript>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{
+  "name": "가계부 · 사업 장부",
+  "short_name": "가계부",
+  "description": "개인·가구 가계부와 사업 장부(부가세·손익). 데이터는 내 기기에만 저장됩니다.",
+  "lang": "ko",
+  "start_url": "./#home",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f2f4f6",
+  "theme_color": "#1f8a5b",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "내역", "url": "./#transactions" },
+    { "name": "사업 장부", "url": "./#ledger" }
+  ]
+}

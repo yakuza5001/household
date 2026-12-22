@@ -1,0 +1,211 @@
+// receipt-view.js — 영수증 스캔 흐름(사진 선택 → 전처리 → OCR → 확인 모달), 설정의 영수증 이미지 관리
+// 인식 결과는 거래 입력 모달에 채워서 보여 줄 뿐, 사용자가 [저장]을 눌러야만 기록된다.
+
+import { getState, save } from './storage.js';
+import { todayISO } from './dates.js';
+import * as tx from './transactions.js';
+import * as R from './receipt.js';
+import { el, openDialog, openTransactionForm, toast, registerSection } from './views.js';
+
+const STATUS_TEXT = {
+  'loading tesseract core': '글자 인식 엔진 준비 중',
+  'initializing tesseract': '글자 인식 엔진 준비 중',
+  'initialized tesseract': '글자 인식 엔진 준비 중',
+  'loading language traineddata': '언어 데이터 내려받는 중 (처음 한 번)',
+  'loading language traineddata (from cache)': '언어 데이터 불러오는 중',
+  'loaded language traineddata': '언어 데이터 준비 완료',
+  'initializing api': '인식 준비 중',
+  'initialized api': '인식 준비 중',
+  'recognizing text': '글자 읽는 중',
+};
+
+/** 진행 단계별 전체 진행률 구간: 준비(0~40%) → 인식(40~100%) */
+function overallProgress(m) {
+  const p = Number.isFinite(m.progress) ? m.progress : 0;
+  return m.status === 'recognizing text' ? 0.4 + p * 0.6 : Math.min(0.4, p * 0.4);
+}
+
+/** 첫 사용 시 언어 데이터 다운로드 안내. 계속하면 true */
+async function confirmFirstUse() {
+  if (getState().settings.ocrNoticeSeen) return true;
+  const result = await openDialog({
+    title: '영수증 스캔 처음 사용',
+    body: el('div', {},
+      el('p', {}, '처음 한 번 글자 인식용 언어 데이터(한국어·영어, 약 10MB 이상)를 내려받아요. 와이파이에서 하시길 권해요.'),
+      el('p', {}, '영수증 사진은 이 기기 안에서만 읽고, 외부로 보내지 않아요. 저장할 때는 작은 미리보기 이미지만 남겨요.'),
+      el('p', { class: 'card-desc' }, '글자 인식은 100% 정확하지 않아요. 읽은 값을 꼭 확인한 뒤 저장해 주세요.')),
+    actions: [{ label: '취소', value: 'cancel' }, { label: '내려받고 계속', value: 'ok', kind: 'primary' }],
+  });
+  if (result !== 'ok') return false;
+  getState().settings.ocrNoticeSeen = true;
+  save();
+  return true;
+}
+
+/** OCR 진행 대화상자. { update, close, cancelled } */
+function openProgress() {
+  const bar = el('div', { class: 'progress-fill', style: 'width:0%' });
+  const meter = el('div', {
+    class: 'progress progress-lg', role: 'progressbar', 'aria-label': '영수증 인식 진행률',
+    'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0',
+  }, bar);
+  const status = el('p', { class: 'ocr-status', 'aria-live': 'polite' }, '사진 준비 중');
+  const handle = { cancelled: false };
+
+  const done = openDialog({
+    title: '영수증 읽는 중',
+    body: el('div', { class: 'ocr-progress' }, status, meter,
+      el('p', { class: 'card-desc' }, '사진은 이 기기 안에서만 처리돼요.')),
+    actions: [{ label: '취소', value: 'cancel' }],
+  });
+  const dialog = document.querySelector('dialog:last-of-type');
+
+  done.then((value) => {
+    if (value === 'cancel') {
+      handle.cancelled = true;
+      R.cancelRecognition();
+    }
+  });
+  handle.update = (m) => {
+    const pct = Math.round(overallProgress(m) * 100);
+    bar.style.width = `${pct}%`;
+    meter.setAttribute('aria-valuenow', String(pct));
+    status.textContent = `${STATUS_TEXT[m.status] ?? '처리 중'} · ${pct}%`;
+  };
+  handle.close = () => { if (dialog?.open) dialog.close('done'); };
+  return handle;
+}
+
+/** 인식 결과에서 못 찾은 항목 → 모달에서 강조할 필드 이름 */
+function missingFields(parsed) {
+  const out = [];
+  if (!parsed.found.amount) out.push('amount');
+  if (!parsed.found.date) out.push('date');
+  if (!parsed.found.category) out.push('categoryId');
+  if (!parsed.found.payment) out.push('payment');
+  if (!parsed.found.merchant) out.push('memo');
+  return out;
+}
+
+function openManual(thumb, note) {
+  openTransactionForm({
+    type: 'expense',
+    prefill: { date: todayISO() },
+    receiptThumb: thumb,
+    missing: ['amount', 'categoryId', 'payment', 'memo'],
+    note,
+  });
+}
+
+/**
+ * 영수증 사진 한 장을 처리한다. 결과는 확인 모달로만 보여 주고 자동 저장하지 않는다.
+ * @param {File} file
+ */
+export async function handleReceiptFile(file) {
+  let image;
+  try {
+    image = await R.loadImage(file);
+  } catch (err) {
+    toast(err.message || '사진을 열 수 없어요.', 'error');
+    return;
+  }
+
+  // 원본은 저장하지 않는다: 썸네일(400px, JPEG 0.6)과 OCR용 이미지만 만든다.
+  const thumb = R.makeThumbnail(image);
+  const canvas = R.preprocessForOcr(image);
+  image.close?.();
+
+  if (!R.isOcrAvailable()) {
+    toast('글자 인식 엔진을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.', 'error');
+    openManual(thumb, '글자 인식을 할 수 없어 사진만 붙였어요. 금액과 날짜를 직접 입력해 주세요.');
+    return;
+  }
+  if (!(await confirmFirstUse())) return;
+
+  const progress = openProgress();
+  let text;
+  try {
+    text = await R.recognize(canvas, progress.update);
+  } catch (err) {
+    progress.close();
+    if (progress.cancelled) return;
+    console.error(err);
+    toast(err instanceof R.ReceiptError ? err.message : '영수증을 읽지 못했어요.', 'error');
+    openManual(thumb, '영수증을 읽지 못해 사진만 붙였어요. 금액과 날짜를 직접 입력해 주세요.');
+    return;
+  }
+  progress.close();
+  if (progress.cancelled) return;
+
+  const state = getState();
+  const parsed = R.parseReceiptText(text, {
+    today: todayISO(),
+    merchantMap: state.merchantMap,
+    categories: state.categories,
+    lastUsed: tx.lastUsedCategory('expense'),
+  });
+  const missing = missingFields(parsed);
+  const readNothing = !parsed.found.amount && !parsed.found.date && !parsed.found.merchant;
+
+  openTransactionForm({
+    type: 'expense',
+    prefill: {
+      date: parsed.date,
+      amount: parsed.amount,
+      categoryId: parsed.categoryId,
+      subId: parsed.subId,
+      payment: parsed.payment,
+      memo: parsed.merchant ?? '',
+    },
+    receiptThumb: thumb,
+    missing,
+    note: readNothing
+      ? '글자를 거의 읽지 못했어요. 밝은 곳에서 영수증을 평평하게 펴고 다시 찍거나, 직접 입력해 주세요.'
+      : `영수증에서 읽은 값이에요. ${missing.length ? '노란 칸은 찾지 못한 항목이에요. ' : ''}확인한 뒤 저장해 주세요.`,
+    // 사용자가 카테고리를 바꿔 저장하면 상호 → 소분야를 기억해 다음부터 먼저 추천
+    onSaved: (saved) => {
+      if (parsed.merchant && saved && saved.subId !== parsed.subId) R.learnMerchant(parsed.merchant, saved.subId);
+    },
+  });
+}
+
+/** 홈의 [영수증 스캔] → 사진 선택(모바일은 카메라) */
+function startScan() {
+  const input = document.getElementById('input-receipt');
+  input.value = '';
+  input.click();
+}
+
+export function bindReceipt() {
+  const input = document.getElementById('input-receipt');
+  input.addEventListener('change', () => {
+    const file = input.files?.[0];
+    if (file) handleReceiptFile(file);
+  });
+  window.addEventListener('budget:scan-receipt', startScan);
+}
+
+// ---------------------------------------------------------------------------
+// 설정: 영수증 이미지 일괄 삭제
+// ---------------------------------------------------------------------------
+function receiptSettingsCard() {
+  const { count, bytes } = tx.receiptStats();
+  return el('section', { class: 'card' },
+    el('h2', { class: 'card-title' }, '영수증 이미지'),
+    el('p', { class: 'card-desc' }, count
+      ? `영수증 이미지 ${count}장이 약 ${(bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 0 })}KB를 쓰고 있어요. 지워도 거래 기록은 그대로 남아요.`
+      : '저장된 영수증 이미지가 없어요.'),
+    el('div', { class: 'btn-row' },
+      el('button', {
+        type: 'button', id: 'btn-clear-receipts', class: 'btn btn-danger', disabled: count === 0,
+        onclick: () => {
+          if (!window.confirm(`영수증 이미지 ${count}장을 모두 지울까요? 거래 기록은 남아요. 먼저 백업해 두면 안전해요.`)) return;
+          try {
+            const n = tx.clearReceiptThumbs();
+            toast(`영수증 이미지 ${n}장을 지웠어요.`);
+          } catch { /* storage가 안내 */ }
+        },
+      }, '영수증 이미지 모두 지우기')));
+}
+
+registerSection('settings', receiptSettingsCard);
