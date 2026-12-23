@@ -16,7 +16,7 @@ const TABS = {
 };
 const DEFAULT_TAB = 'home';
 // 상단 헤더 제목(하단 탭 이름과 다를 때만)
-const HEADER_TITLES = { home: '나의 한달', ledger: '사업 장부' };
+const HEADER_TITLES = { home: 'My Money Plan', ledger: '사업 장부' };
 
 // ---------------------------------------------------------------------------
 // 탭 전환 (URL 해시: #home, #transactions, #report, #setup)
