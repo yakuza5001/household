@@ -10,10 +10,10 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="가계부">
+  <meta name="apple-mobile-web-app-title" content="My Money Plan">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <title>가계부</title>
-  <meta name="claude:search" content="개인·가구 가계부 겸 사업 장부 웹앱. 수입과 지출을 달력과 목록으로 기록하고, 매출·매입의 부가세와 손익을 월·분기·연간으로 집계해 CSV로 내보내며, 월말 리포트와 절감 컨설팅, 저축 전략, 계산기, 영수증 글자 인식을 제공합니다. 흰 카드와 초록 포인트의 차분한 모바일 금융 앱 스타일입니다. 데이터는 이 브라우저에만 저장됩니다.">
+  <title>My Money Plan</title>
+  <meta name="claude:search" content="개인·가구 가계부 겸 사업 장부 웹앱. 수입과 지출을 달력과 목록으로 기록하고, 매출·매입의 부가세와 손익을 월·분기·연간으로 집계해 CSV로 내보내며, 월말 리포트와 절감 컨설팅, 저축 전략, 계산기, 영수증·은행앱 화면 캡처의 금액 인식을 제공합니다. 흰 카드와 초록 포인트의 차분한 모바일 금융 앱 스타일입니다. 데이터는 이 브라우저에만 저장됩니다.">
   <!-- 글꼴: Pretendard (SIL OFL, 버전 고정 + 무결성 검사). 못 불러오면 시스템 글꼴 -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css"
         integrity="sha384-uR1wgObmx89ZQ4VVXHdzjbDJZ1PvBK01K+E3GebmaBKdZ87qRJvBWPoPbzWeEd5T" crossorigin="anonymous">
@@ -121,8 +121,8 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
   </button>
 
-  <!-- 영수증 사진: 모바일은 카메라, PC는 파일 선택 -->
-  <input type="file" id="input-receipt" accept="image/*" capture="environment" hidden aria-label="영수증 사진 선택">
+  <!-- 금액이 적힌 사진: 모바일은 카메라·앨범 중 고르기(화면 캡처도 고를 수 있게 capture는 두지 않음), PC는 파일 선택 -->
+  <input type="file" id="input-receipt" accept="image/*" hidden aria-label="금액이 적힌 사진 선택(영수증·은행앱 화면 등)">
 
   <div class="toast" id="toast" role="status" aria-live="polite" popover="manual" hidden></div>
 

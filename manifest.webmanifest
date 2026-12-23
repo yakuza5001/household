@@ -1,6 +1,6 @@
 {
-  "name": "가계부 · 사업 장부",
-  "short_name": "가계부",
+  "name": "My Money Plan",
+  "short_name": "My Money Plan",
   "description": "개인·가구 가계부와 사업 장부(부가세·손익). 데이터는 내 기기에만 저장됩니다.",
   "lang": "ko",
   "start_url": "./#home",

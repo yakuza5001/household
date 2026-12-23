@@ -407,6 +407,41 @@ TEL 02-555-1234
     const noAmount = parse('영수증\n감사합니다');
     eq([noAmount.amount, noAmount.found.amount], [null, false], '숫자 없음 → 빈칸 + 못 찾음 표시');
 
+    section('사진: 은행·카드앱 화면');
+    {
+      const transfer = parse('9:41\n이체 완료\n홍길동님에게\n50,000원을 보냈어요\n받는 분 홍길동\n출금 계좌 국민 123-45-6789\n이체 후 잔액 1,200,000원\n2026.12.20 14:30');
+      eq([transfer.kind, transfer.type, transfer.amount, transfer.merchant, transfer.date], ['single', 'expense', 50000, '홍길동', '2026-12-20'], '이체 완료: 잔액이 아닌 보낸 금액, 받는 분');
+      const deposit = parse('입금 완료\n김철수님이 30,000원을 보냈어요\n입금 후 잔액 530,000원');
+      eq([deposit.type, deposit.amount, deposit.merchant], ['income', 30000, '김철수'], '입금 완료 → 수입');
+      const sms = parse('[Web발신]\n신한카드(1234)승인\n홍*동\n12,000원 일시불\n12/19 13:45 스타벅스\n누적 345,000원');
+      eq([sms.amount, sms.date, sms.merchant, sms.subId], [12000, '2026-12-19', '스타벅스', 'exp-food-cafe'], '카드 승인 문자: 누적 제외, 연도 없는 날짜, 상호');
+      eq(parse('결제 완료\n쿠팡\n상품금액 15,000원\n할인 -3,000원\n결제금액 12,000원').amount, 12000, '결제 완료: 할인 빼고 결제금액');
+      eq(parse('12월 25일\n결제 12,000원').date, '2025-12-25', '연도 없는 날짜가 오늘보다 뒤면 작년');
+      eq(parse('잔액 900,000원\n스타벅스 -4,500원').amount, 4500, '부호 붙은 금액 우선, 잔액은 무시');
+      eq(parse('잔액 900,000원').found.amount, false, '잔액만 있으면 금액 못 찾음');
+      const list = parse('< 거래내역\n잔액 1,234,560원\n12.20 (일)\n스타벅스 강남점\n-4,500원\n잔액 1,234,560원\nGS25 역삼점 -3,200원 잔액 1,239,060원\n12.19 (토)\n급여\n+2,500,000원\n홍길동 -50,000원');
+      eq(list.kind, 'list', '거래내역 목록 → 여러 건');
+      eq(list.items.map((it) => [it.type, it.amount, it.date, it.merchant]), [
+        ['expense', 4500, '2026-12-20', '스타벅스 강남점'],
+        ['expense', 3200, '2026-12-20', 'GS25 역삼점'],
+        ['income', 2500000, '2026-12-19', '급여'],
+        ['expense', 50000, '2026-12-19', '홍길동'],
+      ], '각 건의 지출/수입·금액·날짜 머리줄·상호');
+      eq(parse('이마트\n우유 -1,000원\n빵 -2,000원\n합계 3,000\n결제금액 3,000원').kind, 'single', '합계가 있는 영수증은 한 건');
+      eq(parse('결제 완료\n주문금액 12,000원\n결제금액 12,000원').kind, 'single', '같은 금액 반복은 한 건');
+      // 다크 모드 은행앱 캡처를 실제로 OCR한 결과(원→윈·8·2!, 잔액→잔맥, 12.20→1220)
+      const ocr = parse('LTE 87%\n941\n*거래내역\n1,.180,060원\n1220 (일)\n스타벅스 강남첨      -4.500윈\n잔맥 1180.060원\n-3,2008\n6525 먹삼점\n잔맥 1184.560원\n1219 (5)\n+2,500,0008\n급며\n잔맥 1187.760원\n김밥천국      -8.0002!\n잔맥 13120208');
+      eq([ocr.kind, ocr.items.map((it) => [it.type, it.amount, it.date])], ['list', [
+        ['expense', 4500, '2026-12-20'], ['expense', 3200, '2026-12-20'], ['income', 2500000, '2026-12-19'], ['expense', 8000, '2026-12-19'],
+      ]], 'OCR 오독이 섞인 거래내역도 네 건');
+      eq(ocr.items[1].merchant, '먹삼점', '금액 아랫줄의 상호');
+      eq(RC.suggestCategory(ocr.items[1].merchant, ocr.items[1].line, { categories: cats }).subId, 'exp-food-grocery', '"6525"(GS25 오독)로 식료품 추천');
+      eq(RC.fixOcrLine('합계 5,000'), '합계 5,000', '바른 금액은 그대로');
+      eq(RC.ocrScale(1080, 2400) * 2400, 2400, '세로 화면 캡처(2400px)는 줄이지 않음');
+      eq(Math.round(RC.ocrScale(4000, 3000) * 4000), 1600, '큰 사진은 긴 변 1600px');
+      eq(RC.ocrScale(350, 600), 2, '작은 사진은 2배');
+    }
+
     section('영수증: 상호·카테고리·결제수단');
     eq(g.merchant, 'GS25 역삼점', '첫 3줄 중 숫자 비율이 가장 낮은 줄');
     eq(parse('[영수증]\n스타벅스 강남R점\n2026-12-01\n합계 6,500').merchant, '스타벅스 강남R점', '"영수증" 머리글 줄은 건너뜀');

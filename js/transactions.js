@@ -108,6 +108,33 @@ export function addTransaction(input) {
   return getTransaction(t.id);
 }
 
+/**
+ * 여러 건을 한 번에 기록한다(사진 속 거래내역 목록). 하나라도 잘못되면 아무것도 저장하지 않는다.
+ * @returns {object[]} 저장된 거래
+ */
+export function addTransactions(inputs) {
+  const cleans = inputs.map((input) => normalizeInput(input));
+  const list = getState().transactions;
+  const now = Date.now();
+  const added = cleans.map((clean, i) => {
+    const t = { id: newId(), ...clean, receiptThumb: inputs[i].receiptThumb ?? null, createdAt: now + i };
+    list.push(t);
+    return t;
+  });
+  commit();
+  return added.map((t) => getTransaction(t.id));
+}
+
+/** 지정한 id의 거래를 한 번에 지운다(여러 건 기록 되돌리기). @returns {number} 지운 수 */
+export function removeTransactions(ids) {
+  const set = new Set(ids);
+  const state = getState();
+  const before = state.transactions.length;
+  state.transactions = state.transactions.filter((t) => !set.has(t.id));
+  if (state.transactions.length !== before) commit();
+  return before - state.transactions.length;
+}
+
 /** id, createdAt, receiptThumb(입력에 없으면)는 유지하고 나머지를 바꾼다. */
 export function updateTransaction(id, input) {
   const t = getTransaction(id);

@@ -447,7 +447,7 @@ async function promptName({ title, label, value = '', confirmLabel = '저장', a
  * 거래 입력·수정 모달.
  * @param {{ type?: 'income'|'expense', id?: string, prefill?: object, receiptThumb?: string|null,
  *           missing?: string[], note?: string|null, onSaved?: (t: object) => void }} opts
- *   id: 있으면 수정. prefill: 영수증 스캔 등에서 미리 채울 값(date, amount, categoryId, subId, payment, memo).
+ *   id: 있으면 수정. prefill: 사진으로 기록 등에서 미리 채울 값(date, amount, categoryId, subId, payment, memo).
  *   missing: 못 찾아 강조할 필드 이름. 저장은 사용자가 [저장]을 눌러야만 된다.
  */
 export function openTransactionForm({
@@ -464,7 +464,7 @@ export function openTransactionForm({
       ? { type: preType, categoryId: prefill.categoryId, subId: prefill.subId }
       : { type: preType, ...tx.defaultCategoryFor(preType) };
 
-  const title = () => (receiptThumb && !existing ? '영수증 확인' : `${model.type === 'income' ? '수입' : '지출'} ${existing ? '수정' : '추가'}`);
+  const title = () => (receiptThumb && !existing ? '사진 내용 확인' : `${model.type === 'income' ? '수입' : '지출'} ${existing ? '수정' : '추가'}`);
 
   // --- 필드 ---------------------------------------------------------------
   const typeGroup = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': '유형' },
@@ -529,8 +529,8 @@ export function openTransactionForm({
 
   const thumb = existing?.receiptThumb ?? receiptThumb;
   const receipt = thumb
-    ? el('div', { class: 'field' }, el('span', { class: 'field-label' }, '영수증'),
-      el('img', { class: 'receipt-thumb', src: thumb, alt: '영수증 사진 미리보기' }))
+    ? el('div', { class: 'field' }, el('span', { class: 'field-label' }, '사진'),
+      el('img', { class: 'receipt-thumb', src: thumb, alt: '첨부 사진 미리보기' }))
     : null;
 
   const body = el('div', { class: 'tx-form' },
@@ -613,7 +613,7 @@ export function openTransactionForm({
   for (const name of missing) {
     const input = MISSING_TARGETS[name];
     if (!input) continue;
-    const hint = el('p', { class: 'field-hint', id: `missing-${name}` }, '영수증에서 찾지 못했어요. 확인해 주세요.');
+    const hint = el('p', { class: 'field-hint', id: `missing-${name}` }, '사진에서 찾지 못했어요. 확인해 주세요.');
     input.classList.add('is-missing');
     input.setAttribute('aria-describedby', hint.id);
     input.closest('.field').append(hint);
@@ -751,7 +751,7 @@ function renderHome() {
       el('button', {
         type: 'button', id: 'btn-scan', class: 'btn btn-scan',
         onclick: () => window.dispatchEvent(new CustomEvent('budget:scan-receipt')),
-      }, el('span', { 'aria-hidden': 'true' }, '📷 '), '영수증 스캔')),
+      }, el('span', { 'aria-hidden': 'true' }, '📷 '), '사진으로 기록')),
     ...extraSections('home').map((n) => { n.classList.add('home-late'); return n; }),
     el('div', { class: 'card home-late' },
       el('div', { class: 'card-head' },

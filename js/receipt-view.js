@@ -1,11 +1,12 @@
-// receipt-view.js — 영수증 스캔 흐름(사진 선택 → 전처리 → OCR → 확인 모달), 설정의 영수증 이미지 관리
-// 인식 결과는 거래 입력 모달에 채워서 보여 줄 뿐, 사용자가 [저장]을 눌러야만 기록된다.
+// receipt-view.js — 사진(영수증·은행앱 화면·결제 문자 등)으로 기록: 사진 선택 → 전처리 → OCR → 확인 모달, 설정의 영수증 이미지 관리
+// 인식 결과는 거래 입력 모달(한 건)이나 고르기 화면(여러 건)에 보여 줄 뿐, 사용자가 [저장]·[기록]을 눌러야만 기록된다.
 
 import { getState, save } from './storage.js';
 import { todayISO } from './dates.js';
 import * as tx from './transactions.js';
 import * as R from './receipt.js';
-import { el, openDialog, openTransactionForm, toast, registerSection } from './views.js';
+import * as cat from './categories.js';
+import { el, openDialog, openTransactionForm, toast, registerSection, formatWon, MINUS } from './views.js';
 
 const STATUS_TEXT = {
   'loading tesseract core': '글자 인식 엔진 준비 중',
@@ -29,10 +30,10 @@ function overallProgress(m) {
 async function confirmFirstUse() {
   if (getState().settings.ocrNoticeSeen) return true;
   const result = await openDialog({
-    title: '영수증 스캔 처음 사용',
+    title: '사진으로 기록 처음 사용',
     body: el('div', {},
       el('p', {}, '처음 한 번 글자 인식용 언어 데이터(한국어·영어, 약 10MB 이상)를 내려받아요. 와이파이에서 하시길 권해요.'),
-      el('p', {}, '영수증 사진은 이 기기 안에서만 읽고, 외부로 보내지 않아요. 저장할 때는 작은 미리보기 이미지만 남겨요.'),
+      el('p', {}, '영수증, 은행·카드앱 화면 캡처, 결제 문자처럼 금액이 적힌 사진을 읽어요. 사진은 이 기기 안에서만 읽고, 외부로 보내지 않아요. 저장할 때는 작은 미리보기 이미지만 남겨요.'),
       el('p', { class: 'card-desc' }, '글자 인식은 100% 정확하지 않아요. 읽은 값을 꼭 확인한 뒤 저장해 주세요.')),
     actions: [{ label: '취소', value: 'cancel' }, { label: '내려받고 계속', value: 'ok', kind: 'primary' }],
   });
@@ -46,14 +47,14 @@ async function confirmFirstUse() {
 function openProgress() {
   const bar = el('div', { class: 'progress-fill', style: 'width:0%' });
   const meter = el('div', {
-    class: 'progress progress-lg', role: 'progressbar', 'aria-label': '영수증 인식 진행률',
+    class: 'progress progress-lg', role: 'progressbar', 'aria-label': '사진 인식 진행률',
     'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0',
   }, bar);
   const status = el('p', { class: 'ocr-status', 'aria-live': 'polite' }, '사진 준비 중');
   const handle = { cancelled: false };
 
   const done = openDialog({
-    title: '영수증 읽는 중',
+    title: '사진 읽는 중',
     body: el('div', { class: 'ocr-progress' }, status, meter,
       el('p', { class: 'card-desc' }, '사진은 이 기기 안에서만 처리돼요.')),
     actions: [{ label: '취소', value: 'cancel' }],
@@ -130,8 +131,8 @@ export async function handleReceiptFile(file) {
     progress.close();
     if (progress.cancelled) return;
     console.error(err);
-    toast(err instanceof R.ReceiptError ? err.message : '영수증을 읽지 못했어요.', 'error');
-    openManual(thumb, '영수증을 읽지 못해 사진만 붙였어요. 금액과 날짜를 직접 입력해 주세요.');
+    toast(err instanceof R.ReceiptError ? err.message : '사진을 읽지 못했어요.', 'error');
+    openManual(thumb, '사진을 읽지 못해 사진만 붙였어요. 금액과 날짜를 직접 입력해 주세요.');
     return;
   }
   progress.close();
@@ -144,24 +145,30 @@ export async function handleReceiptFile(file) {
     categories: state.categories,
     lastUsed: tx.lastUsedCategory('expense'),
   });
+  if (parsed.kind === 'list') { openItemsPicker(parsed.items); return; }
+  const type = parsed.type === 'income' ? 'income' : 'expense';
+  const category = type === 'income'
+    ? R.suggestCategory(parsed.merchant, text, { merchantMap: state.merchantMap, categories: cat.getCategories('income'), lastUsed: tx.lastUsedCategory('income') })
+    : { categoryId: parsed.categoryId, subId: parsed.subId };
   const missing = missingFields(parsed);
   const readNothing = !parsed.found.amount && !parsed.found.date && !parsed.found.merchant;
 
   openTransactionForm({
-    type: 'expense',
+    type,
     prefill: {
+      type,
       date: parsed.date,
       amount: parsed.amount,
-      categoryId: parsed.categoryId,
-      subId: parsed.subId,
+      categoryId: category.categoryId,
+      subId: category.subId,
       payment: parsed.payment,
       memo: parsed.merchant ?? '',
     },
     receiptThumb: thumb,
     missing,
     note: readNothing
-      ? '글자를 거의 읽지 못했어요. 밝은 곳에서 영수증을 평평하게 펴고 다시 찍거나, 직접 입력해 주세요.'
-      : `영수증에서 읽은 값이에요. ${missing.length ? '노란 칸은 찾지 못한 항목이에요. ' : ''}확인한 뒤 저장해 주세요.`,
+      ? '글자를 거의 읽지 못했어요. 글자가 잘 보이게 다시 찍거나 화면을 캡처해 올리거나, 직접 입력해 주세요.'
+      : `사진에서 읽은 값이에요. ${missing.length ? '노란 칸은 찾지 못한 항목이에요. ' : ''}확인한 뒤 저장해 주세요.`,
     // 사용자가 카테고리를 바꿔 저장하면 상호 → 소분야를 기억해 다음부터 먼저 추천
     onSaved: (saved) => {
       if (parsed.merchant && saved && saved.subId !== parsed.subId) R.learnMerchant(parsed.merchant, saved.subId);
@@ -169,7 +176,82 @@ export async function handleReceiptFile(file) {
   });
 }
 
-/** 홈의 [영수증 스캔] → 사진 선택(모바일은 카메라) */
+// ---------------------------------------------------------------------------
+// 여러 건(은행·카드앱 거래내역 캡처): 고르기 → 한 번에 기록
+// ---------------------------------------------------------------------------
+function shortDate(iso) {
+  const [, m, d] = iso.split('-');
+  return `${Number(m)}/${Number(d)}`;
+}
+
+/** 각 건의 대분야·소분야 추천: 학습한 상호 → 상호 키워드 → 최근 사용 */
+function suggestFor(item) {
+  const state = getState();
+  const hit = R.suggestCategory(item.merchant ?? '', item.line ?? '', {
+    merchantMap: state.merchantMap, categories: cat.getCategories(item.type), lastUsed: null,
+  });
+  return hit.categoryId ? { categoryId: hit.categoryId, subId: hit.subId } : tx.defaultCategoryFor(item.type);
+}
+
+export function openItemsPicker(items) {
+  const rows = items.map((it) => ({ ...it, ...suggestFor(it) }));
+  const boxes = [];
+  const summary = el('p', { class: 'pick-summary', 'aria-live': 'polite' });
+  const updateSummary = () => {
+    const picked = rows.filter((_, i) => boxes[i].checked);
+    const out = picked.filter((r) => r.type === 'expense').reduce((a, r) => a + r.amount, 0);
+    const inc = picked.filter((r) => r.type === 'income').reduce((a, r) => a + r.amount, 0);
+    summary.textContent = `${picked.length}건 선택 · 지출 ${formatWon(out)}${inc ? ` · 수입 ${formatWon(inc)}` : ''}`;
+  };
+
+  const list = el('ul', { class: 'pick-list' }, ...rows.map((r, i) => {
+    const box = el('input', { type: 'checkbox', id: `pick-${i}`, checked: true, onchange: updateSummary });
+    boxes.push(box);
+    const found = cat.findSub(r.subId);
+    return el('li', {},
+      el('label', { class: 'pick-row', for: `pick-${i}` }, box,
+        el('span', { class: 'pick-date' }, shortDate(r.date)),
+        el('span', { class: 'pick-main' },
+          el('span', { class: 'pick-name' }, r.merchant ?? (r.type === 'income' ? '입금' : '출금')),
+          el('span', { class: 'pick-cat' }, found ? `${found.category.name} › ${found.sub.name}` : '')),
+        el('span', { class: `pick-amount amount-${r.type}` }, `${r.type === 'income' ? '+' : MINUS}${formatWon(r.amount)}`)));
+  }));
+  updateSummary();
+
+  openDialog({
+    title: `사진에서 ${rows.length}건을 찾았어요`,
+    className: 'dialog-pick',
+    body: el('div', {},
+      el('div', { class: 'notice', role: 'status' }, '기록할 내역을 고르세요. 분야는 상호를 보고 추천했어요. 기록한 뒤 내역 탭에서 고칠 수 있어요.'),
+      el('div', { class: 'btn-row pick-tools' },
+        el('button', { type: 'button', class: 'btn btn-small', id: 'pick-all', onclick: () => { boxes.forEach((b) => { b.checked = true; }); updateSummary(); } }, '모두 선택'),
+        el('button', { type: 'button', class: 'btn btn-small', id: 'pick-none', onclick: () => { boxes.forEach((b) => { b.checked = false; }); updateSummary(); } }, '모두 해제')),
+      list, summary),
+    actions: [{ label: '취소', value: 'cancel' }, { label: '선택한 내역 기록', value: 'ok', kind: 'primary' }],
+    onAction: () => {
+      const picked = rows.filter((_, i) => boxes[i].checked);
+      if (!picked.length) { toast('기록할 내역을 하나 이상 골라 주세요.', 'error'); return false; }
+      let saved;
+      try {
+        saved = tx.addTransactions(picked.map((r) => ({
+          type: r.type, date: r.date, amount: r.amount, categoryId: r.categoryId, subId: r.subId,
+          payment: null, memo: (r.merchant ?? '').slice(0, tx.MEMO_MAX), owner: tx.lastUsedOwner(r.type),
+        })));
+      } catch (err) {
+        toast(err.message || '기록하지 못했어요.', 'error');
+        return false;
+      }
+      const ids = saved.map((t) => t.id);
+      toast(`${ids.length}건을 기록했어요.`, 'info', {
+        label: '되돌리기',
+        onClick: () => { tx.removeTransactions(ids); toast('기록을 되돌렸어요.'); },
+      });
+      return true;
+    },
+  });
+}
+
+/** 홈의 [사진으로 기록] → 사진 선택(모바일은 카메라·앨범 중 고르기) */
 function startScan() {
   const input = document.getElementById('input-receipt');
   input.value = '';
