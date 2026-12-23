@@ -98,7 +98,17 @@ function init() {
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
   if (new URLSearchParams(location.search).has('nosw')) return;
-  navigator.serviceWorker.register('./sw.js').catch(() => { /* 지원 안 함 */ });
+  // 새 버전의 서비스 워커가 자리를 잡으면 한 번만 새로고침해서 새 파일로 다시 연다(처음 설치 때는 하지 않음).
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+    .then((reg) => reg.update())
+    .catch(() => { /* 지원 안 함 */ });
 }
 
 init();
