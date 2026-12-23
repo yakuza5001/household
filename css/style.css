@@ -1854,3 +1854,64 @@ button.cal-cell { border-color: var(--color-line); }
 .toast { background: var(--color-toast); color: #fffcf4; }
 .fab { background: var(--color-primary); color: var(--color-primary-text); box-shadow: 0 6px 16px var(--paper-shadow), 0 0 0 3px var(--color-surface); }
 .progress-fill, .usage-fill { background: var(--color-accent); }
+
+/* =====================================================================
+   앱 모드: 가계부 ↔ 회계 장부 (헤더 아래 책갈피 버튼)
+   · <html data-mode="household|business"> (mode.js · index.html 앞부분 스크립트)
+   · 하단 탭은 data-for-mode로 그 모드 것만 보인다(설정은 공용)
+   ===================================================================== */
+:root[data-mode="business"] .tab[data-for-mode="household"],
+:root:not([data-mode="business"]) .tab[data-for-mode="business"] { display: none !important; }
+
+.mode-bar {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 9;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 8px 12px 6px;
+  background: var(--color-bg);
+}
+.mode-btn {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mode-name { font-family: var(--font-serif); font-size: 16px; font-weight: 700; letter-spacing: .02em; }
+.mode-sub { font-size: 12px; }
+.mode-btn:hover { color: var(--color-text); border-color: var(--color-rule); }
+.mode-btn[aria-pressed="true"] {
+  background: var(--header-bg);
+  border-color: var(--header-bg);
+  color: var(--header-text);
+  box-shadow: inset 0 -3px 0 var(--header-rule);
+}
+.mode-btn[aria-pressed="true"] .mode-sub { opacity: .85; }
+.mode-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.app-main { padding-top: 6px; }
+@media (max-width: 340px) { .mode-btn { flex-direction: column; align-items: center; gap: 0; } }
+
+/* 회계 장부 홈 */
+.ledger-vat-mini {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  padding: 14px 16px; color: var(--color-text); text-decoration: none;
+}
+.ledger-vat-mini .ledger-vat-label { color: var(--color-muted); font-size: 14px; }
+.ledger-vat-mini strong { font-size: 18px; }
+.ledger-vat-mini .link { margin-left: auto; font-size: 14px; }
+.ledger-kind-total { margin: 10px 0 0; color: var(--color-muted); font-size: 14px; }
+.ledger-kind-total strong { margin-left: 4px; font-size: 16px; }
+:root[data-theme="dark"] .mode-btn[aria-pressed="true"] { border-color: var(--color-primary); color: var(--color-primary); }

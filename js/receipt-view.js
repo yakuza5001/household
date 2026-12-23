@@ -7,6 +7,16 @@ import * as tx from './transactions.js';
 import * as R from './receipt.js';
 import * as cat from './categories.js';
 import { el, openDialog, openTransactionForm, toast, registerSection, formatWon, MINUS } from './views.js';
+import * as L from './ledger.js';
+import { openEntryForm } from './ledger-view.js';
+
+/** 이번 사진을 어디에 기록할지: 'household'(가계부 수입·지출) | 'business'(회계 장부 매출·매입) */
+let scanTarget = 'household';
+
+/** 결제수단 → 장부 증빙(카드만 확실히 알 수 있음, 나머지는 마지막에 쓴 증빙) */
+const evidenceOf = (payment, kind) => (payment === 'card' || payment === 'debit' ? 'card' : L.lastEvidence(kind));
+const kindOf = (type) => (type === 'income' ? 'sales' : 'purchase');
+const vendorOf = (name) => [...String(name ?? '')].slice(0, L.VENDOR_MAX).join('');
 
 const STATUS_TEXT = {
   'loading tesseract core': '글자 인식 엔진 준비 중',
@@ -89,6 +99,11 @@ function missingFields(parsed) {
 }
 
 function openManual(thumb, note) {
+  if (scanTarget === 'business') {
+    toast(note, 'error');
+    openEntryForm({ kind: 'purchase', prefill: { date: todayISO() } });
+    return;
+  }
   openTransactionForm({
     type: 'expense',
     prefill: { date: todayISO() },
@@ -145,8 +160,23 @@ export async function handleReceiptFile(file) {
     categories: state.categories,
     lastUsed: tx.lastUsedCategory('expense'),
   });
-  if (parsed.kind === 'list') { openItemsPicker(parsed.items); return; }
+  if (parsed.kind === 'list') { openItemsPicker(parsed.items, scanTarget); return; }
   const type = parsed.type === 'income' ? 'income' : 'expense';
+  if (scanTarget === 'business') {
+    const kind = kindOf(type);
+    openEntryForm({
+      kind,
+      prefill: {
+        kind,
+        date: parsed.date,
+        amount: parsed.amount,
+        vendor: vendorOf(parsed.merchant),
+        evidence: evidenceOf(parsed.payment, kind),
+      },
+    });
+    toast(parsed.found.amount ? '사진에서 읽은 값이에요. 계정과목·증빙을 확인한 뒤 저장해 주세요.' : '금액을 찾지 못했어요. 직접 입력해 주세요.', parsed.found.amount ? 'info' : 'error');
+    return;
+  }
   const category = type === 'income'
     ? R.suggestCategory(parsed.merchant, text, { merchantMap: state.merchantMap, categories: cat.getCategories('income'), lastUsed: tx.lastUsedCategory('income') })
     : { categoryId: parsed.categoryId, subId: parsed.subId };
@@ -193,27 +223,37 @@ function suggestFor(item) {
   return hit.categoryId ? { categoryId: hit.categoryId, subId: hit.subId } : tx.defaultCategoryFor(item.type);
 }
 
-export function openItemsPicker(items) {
-  const rows = items.map((it) => ({ ...it, ...suggestFor(it) }));
+/**
+ * @param items 사진에서 찾은 여러 건
+ * @param target 'household' → 가계부 거래(분야 추천), 'business' → 회계 장부(입금=매출, 출금=매입·비용)
+ */
+export function openItemsPicker(items, target = 'household') {
+  const business = target === 'business';
+  const rows = items.map((it) => (business
+    ? { ...it, kind: kindOf(it.type), accountId: L.lastAccount(kindOf(it.type)) }
+    : { ...it, ...suggestFor(it) }));
   const boxes = [];
   const summary = el('p', { class: 'pick-summary', 'aria-live': 'polite' });
   const updateSummary = () => {
     const picked = rows.filter((_, i) => boxes[i].checked);
     const out = picked.filter((r) => r.type === 'expense').reduce((a, r) => a + r.amount, 0);
     const inc = picked.filter((r) => r.type === 'income').reduce((a, r) => a + r.amount, 0);
-    summary.textContent = `${picked.length}건 선택 · 지출 ${formatWon(out)}${inc ? ` · 수입 ${formatWon(inc)}` : ''}`;
+    summary.textContent = business
+      ? `${picked.length}건 선택 · 매입·비용 ${formatWon(out)}${inc ? ` · 매출 ${formatWon(inc)}` : ''}`
+      : `${picked.length}건 선택 · 지출 ${formatWon(out)}${inc ? ` · 수입 ${formatWon(inc)}` : ''}`;
   };
 
   const list = el('ul', { class: 'pick-list' }, ...rows.map((r, i) => {
     const box = el('input', { type: 'checkbox', id: `pick-${i}`, checked: true, onchange: updateSummary });
     boxes.push(box);
-    const found = cat.findSub(r.subId);
+    const found = business ? null : cat.findSub(r.subId);
+    const catText = business ? `${L.kindLabel(r.kind)} › ${L.getAccount(r.accountId)?.name ?? ''}` : found ? `${found.category.name} › ${found.sub.name}` : '';
     return el('li', {},
       el('label', { class: 'pick-row', for: `pick-${i}` }, box,
         el('span', { class: 'pick-date' }, shortDate(r.date)),
         el('span', { class: 'pick-main' },
           el('span', { class: 'pick-name' }, r.merchant ?? (r.type === 'income' ? '입금' : '출금')),
-          el('span', { class: 'pick-cat' }, found ? `${found.category.name} › ${found.sub.name}` : '')),
+          el('span', { class: 'pick-cat' }, catText)),
         el('span', { class: `pick-amount amount-${r.type}` }, `${r.type === 'income' ? '+' : MINUS}${formatWon(r.amount)}`)));
   }));
   updateSummary();
@@ -222,7 +262,9 @@ export function openItemsPicker(items) {
     title: `사진에서 ${rows.length}건을 찾았어요`,
     className: 'dialog-pick',
     body: el('div', {},
-      el('div', { class: 'notice', role: 'status' }, '기록할 내역을 고르세요. 분야는 상호를 보고 추천했어요. 기록한 뒤 내역 탭에서 고칠 수 있어요.'),
+      el('div', { class: 'notice', role: 'status' }, business
+        ? '회계 장부에 기록할 내역을 고르세요. 입금은 매출, 출금은 매입·비용으로 넣고 계정과목은 마지막에 쓴 것으로 채워요. 기록한 뒤 [거래] 탭에서 고칠 수 있어요.'
+        : '기록할 내역을 고르세요. 분야는 상호를 보고 추천했어요. 기록한 뒤 내역 탭에서 고칠 수 있어요.'),
       el('div', { class: 'btn-row pick-tools' },
         el('button', { type: 'button', class: 'btn btn-small', id: 'pick-all', onclick: () => { boxes.forEach((b) => { b.checked = true; }); updateSummary(); } }, '모두 선택'),
         el('button', { type: 'button', class: 'btn btn-small', id: 'pick-none', onclick: () => { boxes.forEach((b) => { b.checked = false; }); updateSummary(); } }, '모두 해제')),
@@ -232,6 +274,23 @@ export function openItemsPicker(items) {
       const picked = rows.filter((_, i) => boxes[i].checked);
       if (!picked.length) { toast('기록할 내역을 하나 이상 골라 주세요.', 'error'); return false; }
       let saved;
+      if (business) {
+        try {
+          saved = L.addEntries(picked.map((r) => ({
+            kind: r.kind, date: r.date, amount: r.amount, accountId: r.accountId, vatType: 'taxable',
+            vendor: vendorOf(r.merchant), evidence: L.lastEvidence(r.kind), memo: '',
+          })));
+        } catch (err) {
+          toast(err.message || '기록하지 못했어요.', 'error');
+          return false;
+        }
+        const ids = saved.map((e) => e.id);
+        toast(`${ids.length}건을 장부에 기록했어요.`, 'info', {
+          label: '되돌리기',
+          onClick: () => { L.deleteEntries(ids); toast('기록을 되돌렸어요.'); },
+        });
+        return true;
+      }
       try {
         saved = tx.addTransactions(picked.map((r) => ({
           type: r.type, date: r.date, amount: r.amount, categoryId: r.categoryId, subId: r.subId,
@@ -251,8 +310,9 @@ export function openItemsPicker(items) {
   });
 }
 
-/** 홈의 [사진으로 기록] → 사진 선택(모바일은 카메라·앨범 중 고르기) */
-function startScan() {
+/** 홈의 [사진으로 기록]·장부의 [사진으로 장부 기록] → 사진 선택(모바일은 카메라·앨범 중 고르기) */
+function startScan(event) {
+  scanTarget = event?.detail?.target === 'business' ? 'business' : 'household';
   const input = document.getElementById('input-receipt');
   input.value = '';
   input.click();

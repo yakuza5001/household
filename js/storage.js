@@ -429,8 +429,8 @@ export async function importJSON(file) {
   const current = getState();
   const ok = window.confirm(
     '현재 데이터를 백업 파일로 덮어쓸까요? 되돌릴 수 없어요.\n\n' +
-    `현재: 거래 ${current.transactions.length.toLocaleString('ko-KR')}건${current.business?.entries?.length ? ` · 사업 장부 ${current.business.entries.length.toLocaleString('ko-KR')}건` : ''}\n` +
-    `백업: 거래 ${data.transactions.length.toLocaleString('ko-KR')}건${data.business?.entries?.length ? ` · 사업 장부 ${data.business.entries.length.toLocaleString('ko-KR')}건` : ''} (${file.name})`
+    `현재: 거래 ${current.transactions.length.toLocaleString('ko-KR')}건${current.business?.entries?.length ? ` · 회계 장부 ${current.business.entries.length.toLocaleString('ko-KR')}건` : ''}\n` +
+    `백업: 거래 ${data.transactions.length.toLocaleString('ko-KR')}건${data.business?.entries?.length ? ` · 회계 장부 ${data.business.entries.length.toLocaleString('ko-KR')}건` : ''} (${file.name})`
   );
   if (!ok) return false;
 

@@ -1,4 +1,4 @@
-// ledger-view.js — 사업 장부(회계) 화면, 입력 폼, 설정 카드(사업 장부 켜기 · CSV 내보내기)
+// ledger-view.js — 회계 장부 모드의 화면(장부 · 거래 · 세금·손익), 입력 폼, 설정 카드(회계 장부 · CSV 내보내기)
 import { el, toast, openDialog, fieldError, showFieldError, formatWon, MINUS, registerRenderer, registerSection } from './views.js';
 import * as L from './ledger.js';
 import * as storage from './storage.js';
@@ -6,6 +6,7 @@ import * as tx from './transactions.js';
 import * as cat from './categories.js';
 import * as hh from './household.js';
 import { todayISO, isValidDate } from './dates.js';
+import { getMode } from './mode.js';
 
 export const ledgerState = { unit: 'month', key: null, kind: '' };
 
@@ -14,74 +15,143 @@ const signed = (n) => (n < 0 ? `${MINUS}${won(-n)}` : won(n));
 // 표 안 숫자: '원' 없이(표 위에 '단위: 원')
 const num = (n) => (n < 0 ? `${MINUS}${(-n).toLocaleString('ko-KR')}` : n.toLocaleString('ko-KR'));
 
-/** 하단 '장부' 탭은 사업 장부를 켰을 때만 보인다. */
-function syncLedgerTab() {
-  const tab = document.getElementById('tab-ledger');
-  if (tab) tab.hidden = !L.isEnabled();
-  document.querySelector('.tab-bar')?.classList.toggle('has-ledger', L.isEnabled());
+const RECENT_MAX = 5;
+
+/** 세 장부 화면(장부·거래·세금·손익)이 같은 기간을 보도록 한꺼번에 다시 그린다. */
+function rerenderLedger() {
+  renderLedger();
+  renderLedgerList();
+  renderLedgerReport();
 }
 
-// ===========================================================================
-// 장부 화면
-// ===========================================================================
-export function renderLedger() {
-  syncLedgerTab();
-  const screen = document.getElementById('screen-ledger');
-  if (!screen) return;
-  const focusedId = screen.contains(document.activeElement) ? document.activeElement.id : null;
-
-  if (!L.isEnabled()) {
-    screen.replaceChildren(el('section', { class: 'card' },
-      el('h2', { class: 'card-title' }, '사업 장부가 꺼져 있어요'),
-      el('p', { class: 'card-desc' }, '자영업·프리랜서라면 사업 장부를 켜고 매출·매입을 가계부와 따로 기록하세요. 부가세와 손익을 월·분기·연간으로 모아 보여 드려요.'),
-      el('div', { class: 'btn-row' },
-        el('button', { type: 'button', class: 'btn btn-primary', id: 'btn-ledger-enable', onclick: () => { L.setEnabled(true); toast('사업 장부를 켰어요.'); } }, '사업 장부 켜기'))));
-    return;
-  }
-
+/** 현재 기간의 장부 데이터 */
+function periodData() {
   const st = ledgerState;
   st.key ??= L.periodOf(st.unit, todayISO());
   const range = L.periodRange(st.unit, st.key);
   const inPeriod = L.listEntries({ from: range.from, to: range.to });
-  const sum = L.summarizeEntries(inPeriod);
-  const book = L.getBook();
+  return { st, range, inPeriod, sum: L.summarizeEntries(inPeriod), book: L.getBook() };
+}
 
-  const setUnit = (unit) => { st.key = L.periodOf(unit, range.from); st.unit = unit; renderLedger(); };
-  const go = (n) => { st.key = L.shiftPeriod(st.unit, st.key, n); renderLedger(); };
-
-  // --- 머리: 기간 ---------------------------------------------------------
-  const head = el('section', { class: 'card ledger-head' },
+/**
+ * 기간 머리(집계 단위 + 이전·다음). 세 화면에 하나씩 있으므로 id·name에 접두어를 붙인다.
+ * 장부 화면은 접두어 없음(ledger-unit-month, ledger-prev …).
+ */
+function periodHead({ st, range, book }, prefix, title) {
+  const setUnit = (unit) => { st.key = L.periodOf(unit, range.from); st.unit = unit; rerenderLedger(); };
+  const go = (n) => { st.key = L.shiftPeriod(st.unit, st.key, n); rerenderLedger(); };
+  return el('section', { class: 'card ledger-head' },
     el('div', { class: 'ledger-title-row' },
-      el('h2', { class: 'card-title' }, book.name || '사업 장부'),
+      el('h2', { class: 'card-title' }, title ?? (book.name || '회계 장부')),
       el('span', { class: 'badge-soft' }, '가계부와 따로 관리')),
     el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': '집계 단위' },
       L.UNITS.map((u) => el('label', { class: 'segment' },
-        el('input', { type: 'radio', name: 'ledger-unit', id: `ledger-unit-${u.id}`, value: u.id, checked: st.unit === u.id, onchange: () => setUnit(u.id) }),
+        el('input', { type: 'radio', name: `${prefix}ledger-unit`, id: `${prefix}ledger-unit-${u.id}`, value: u.id, checked: st.unit === u.id, onchange: () => setUnit(u.id) }),
         el('span', {}, u.label)))),
     el('div', { class: 'month-nav' },
-      el('button', { type: 'button', id: 'ledger-prev', class: 'icon-btn', 'aria-label': '이전 기간', onclick: () => go(-1) }, '‹'),
+      el('button', { type: 'button', id: `${prefix}ledger-prev`, class: 'icon-btn', 'aria-label': '이전 기간', onclick: () => go(-1) }, '‹'),
       el('div', { class: 'ledger-period' },
         el('h3', { class: 'month-label', 'aria-live': 'polite' }, range.label),
         range.note ? el('p', { class: 'card-desc' }, range.note) : null),
-      el('button', { type: 'button', id: 'ledger-next', class: 'icon-btn', 'aria-label': '다음 기간', onclick: () => go(1) }, '›')));
+      el('button', { type: 'button', id: `${prefix}ledger-next`, class: 'icon-btn', 'aria-label': '다음 기간', onclick: () => go(1) }, '›')));
+}
 
-  // --- 손익 요약 ----------------------------------------------------------
-  const kpis = el('section', { class: 'card', 'aria-label': '손익 요약' },
+/** 화면을 바꿔 그리되 포커스를 지킨다. */
+function paint(screen, nodes) {
+  const focusedId = screen.contains(document.activeElement) ? document.activeElement.id : null;
+  screen.replaceChildren(...nodes.filter(Boolean));
+  if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
+}
+
+// ===========================================================================
+// 장부(홈): 기간 · 손익 요약 · 기록 버튼 · 최근 거래
+// ===========================================================================
+export function renderLedger() {
+  const screen = document.getElementById('screen-ledger');
+  if (!screen) return;
+  const data = periodData();
+  const { range, inPeriod, sum } = data;
+
+  const kpis = el('section', { class: 'card ledger-summary', 'aria-label': '손익 요약' },
     el('dl', { class: 'ledger-kpis' },
-      el('div', {}, el('dt', {}, '매출'), el('dd', { class: 'amount-income' }, won(sum.sales.supply))),
-      el('div', {}, el('dt', {}, '비용'), el('dd', { class: 'amount-expense' }, won(sum.cost))),
+      el('div', {}, el('dt', {}, '매출 (수입)'), el('dd', { class: 'amount-income' }, won(sum.sales.supply))),
+      el('div', {}, el('dt', {}, '매입·비용 (지출)'), el('dd', { class: 'amount-expense' }, won(sum.cost))),
       el('div', { class: 'ledger-profit' }, el('dt', {}, sum.profit < 0 ? '손실' : '이익'),
         el('dd', { class: sum.profit < 0 ? 'amount-expense' : 'is-profit' }, signed(sum.profit)))),
-    el('p', { class: 'card-desc' }, `부가세 제외(공급가액) 기준 · 매출 ${sum.sales.count}건, 매입·비용 ${sum.purchase.count}건 · 불공제 매입세액은 비용에 포함`),
-    el('div', { class: 'btn-row ledger-actions' },
-      el('button', { type: 'button', class: 'btn btn-primary', id: 'btn-ledger-sales', onclick: () => openEntryForm({ kind: 'sales' }) }, '+ 매출'),
-      el('button', { type: 'button', class: 'btn', id: 'btn-ledger-purchase', onclick: () => openEntryForm({ kind: 'purchase' }) }, '+ 매입·비용'),
-      el('button', {
-        type: 'button', class: 'btn', id: 'btn-ledger-csv',
-        onclick: () => exportLedgerCSV(inPeriod, range.label),
-      }, '엑셀(CSV) 내보내기')));
+    el('p', { class: 'card-desc' }, `부가세 제외(공급가액) 기준 · 매출 ${sum.sales.count}건, 매입·비용 ${sum.purchase.count}건 · 불공제 매입세액은 비용에 포함`));
 
-  // --- 부가세 -------------------------------------------------------------
+  const actions = el('div', { class: 'quick-add ledger-quick' },
+    el('button', { type: 'button', class: 'btn btn-lg btn-income', id: 'btn-ledger-sales', onclick: () => openEntryForm({ kind: 'sales' }) }, '+ 매출'),
+    el('button', { type: 'button', class: 'btn btn-lg btn-expense', id: 'btn-ledger-purchase', onclick: () => openEntryForm({ kind: 'purchase' }) }, '+ 매입·비용'),
+    el('button', {
+      type: 'button', id: 'btn-ledger-scan', class: 'btn btn-scan',
+      onclick: () => window.dispatchEvent(new CustomEvent('budget:scan-receipt', { detail: { target: 'business' } })),
+    }, el('span', { 'aria-hidden': 'true' }, '📷 '), '사진으로 장부 기록'));
+
+  const v = sum.vat;
+  const vatMini = el('a', { class: 'card ledger-vat-mini', href: '#ledger-report' },
+    el('span', { class: 'ledger-vat-label' }, `부가세 ${v.payable < 0 ? '환급' : '납부'} 예상`),
+    el('strong', {}, won(Math.abs(v.payable))),
+    el('span', { class: 'link' }, '세금·손익 보기'));
+
+  const recent = inPeriod.slice(0, RECENT_MAX);
+  const list = el('section', { class: 'card', 'aria-label': '최근 장부 거래' },
+    el('div', { class: 'card-head' },
+      el('h2', { class: 'card-title' }, '최근 거래'),
+      inPeriod.length ? el('a', { class: 'link', href: '#ledger-list' }, '전체 보기') : null),
+    recent.length
+      ? el('ul', { class: 'tx-list' }, recent.map(entryRow))
+      : el('p', { class: 'empty-text' }, `${range.label}에는 장부 기록이 없어요. 위의 [+ 매출] [+ 매입·비용]으로 시작하세요.`));
+
+  paint(screen, [periodHead(data, ''), kpis, actions, vatMini, list]);
+}
+
+// ===========================================================================
+// 거래: 매출(수입) / 매입·비용(지출) 나눠 보기
+// ===========================================================================
+export function renderLedgerList() {
+  const screen = document.getElementById('screen-ledger-list');
+  if (!screen) return;
+  const data = periodData();
+  const { st, range, inPeriod, sum } = data;
+  const counts = { '': inPeriod.length, sales: sum.sales.count, purchase: sum.purchase.count };
+  const totals = {
+    '': null,
+    sales: inPeriod.filter((e) => e.kind === 'sales').reduce((a, e) => a + e.amount, 0),
+    purchase: inPeriod.filter((e) => e.kind === 'purchase').reduce((a, e) => a + e.amount, 0),
+  };
+  const shown = st.kind ? inPeriod.filter((e) => e.kind === st.kind) : inPeriod;
+  const list = el('section', { class: 'card', 'aria-label': '장부 거래' },
+    el('div', { class: 'chips', role: 'radiogroup', 'aria-label': '구분' },
+      [['', '전체'], ['sales', '매출'], ['purchase', '매입·비용']].map(([k, text]) => el('label', { class: 'chip' },
+        el('input', { type: 'radio', name: 'ledger-kind', id: `ledger-kind-${k || 'all'}`, value: k, checked: st.kind === k, onchange: () => { st.kind = k; rerenderLedger(); } }),
+        el('span', {}, `${text} ${counts[k]}`)))),
+    st.kind ? el('p', { class: 'ledger-kind-total' }, `${L.kindLabel(st.kind)} 합계(부가세 포함) `,
+      el('strong', { class: st.kind === 'sales' ? 'amount-income' : 'amount-expense' }, won(totals[st.kind]))) : null,
+    shown.length
+      ? el('ul', { class: 'tx-list' }, shown.map(entryRow))
+      : el('p', { class: 'empty-text' }, inPeriod.length ? '조건에 맞는 거래가 없어요.' : `${range.label}에는 장부 기록이 없어요.`));
+  paint(screen, [periodHead(data, 'll-', '장부 거래'), list]);
+}
+
+// ===========================================================================
+// 세금·손익: 부가세 예상 · 월별 손익 · 계정과목별 · CSV
+// ===========================================================================
+export function renderLedgerReport() {
+  const screen = document.getElementById('screen-ledger-report');
+  if (!screen) return;
+  const data = periodData();
+  const { st, range, inPeriod, sum } = data;
+
+  const kpis = el('section', { class: 'card', 'aria-label': '손익' },
+    el('h2', { class: 'card-title' }, '손익'),
+    el('dl', { class: 'ledger-dl' },
+      el('div', {}, el('dt', {}, '매출 (공급가액)'), el('dd', { class: 'amount-income' }, won(sum.sales.supply))),
+      el('div', {}, el('dt', {}, '매입·비용'), el('dd', { class: 'amount-expense' }, `${MINUS}${won(sum.cost)}`)),
+      el('div', { class: 'ledger-total' }, el('dt', {}, sum.profit < 0 ? '손실' : '이익'), el('dd', {}, signed(sum.profit)))),
+    el('div', { class: 'btn-row' },
+      el('button', { type: 'button', class: 'btn', id: 'btn-ledger-csv', onclick: () => exportLedgerCSV(inPeriod, range.label) }, '엑셀(CSV) 내보내기')));
+
   const v = sum.vat;
   const vatCard = el('section', { class: 'card', 'aria-label': '부가세 예상' },
     el('h2', { class: 'card-title' }, '부가세 예상'),
@@ -94,7 +164,6 @@ export function renderLedger() {
         el('dd', {}, won(Math.abs(v.payable))))),
     el('p', { class: 'card-desc' }, '일반과세자 기준 예상치예요. 세금계산서·카드 매출전표·현금영수증이 있는 과세 매입만 공제로 계산하고, 접대비는 불공제로 봅니다. 실제 신고는 홈택스나 세무 전문가와 확인하세요.'));
 
-  // --- 월별 손익(분기·연간) ------------------------------------------------
   const monthly = st.unit === 'month' ? null : (() => {
     const rows = L.byMonth(inPeriod, range.months);
     const max = Math.max(1, ...rows.map((r) => Math.max(r.sales, r.cost)));
@@ -113,7 +182,6 @@ export function renderLedger() {
             el('td', { class: sum.profit < 0 ? 'amount-expense' : '' }, num(sum.profit)))))));
   })();
 
-  // --- 계정과목별 ----------------------------------------------------------
   const accountTable = (kind, title) => {
     const rows = L.byAccount(inPeriod, kind);
     if (!rows.length) return null;
@@ -131,21 +199,7 @@ export function renderLedger() {
     ? el('section', { class: 'card', 'aria-label': '계정과목별 합계' }, el('h2', { class: 'card-title' }, '계정과목별'), accSales, accCost)
     : null;
 
-  // --- 거래 목록 -----------------------------------------------------------
-  const counts = { '': inPeriod.length, sales: sum.sales.count, purchase: sum.purchase.count };
-  const shown = st.kind ? inPeriod.filter((e) => e.kind === st.kind) : inPeriod;
-  const list = el('section', { class: 'card', 'aria-label': '장부 거래' },
-    el('h2', { class: 'card-title' }, '거래'),
-    el('div', { class: 'chips', role: 'radiogroup', 'aria-label': '구분' },
-      [['', '전체'], ['sales', '매출'], ['purchase', '매입·비용']].map(([k, text]) => el('label', { class: 'chip' },
-        el('input', { type: 'radio', name: 'ledger-kind', id: `ledger-kind-${k || 'all'}`, value: k, checked: st.kind === k, onchange: () => { st.kind = k; renderLedger(); } }),
-        el('span', {}, `${text} ${counts[k]}`)))),
-    shown.length
-      ? el('ul', { class: 'tx-list' }, shown.map(entryRow))
-      : el('p', { class: 'empty-text' }, inPeriod.length ? '조건에 맞는 거래가 없어요.' : `${range.label}에는 장부 기록이 없어요. 위의 [+ 매출] [+ 매입·비용]으로 시작하세요.`));
-
-  screen.replaceChildren(...[head, kpis, vatCard, monthly, accounts, list].filter(Boolean));
-  if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
+  paint(screen, [periodHead(data, 'lr-', '세금·손익'), kpis, vatCard, monthly, accounts]);
 }
 
 function entryRow(e) {
@@ -165,7 +219,7 @@ function entryRow(e) {
 
 async function exportLedgerCSV(list, label) {
   if (!list.length) { toast(`${label}에는 내보낼 장부 기록이 없어요.`); return; }
-  const name = (L.getBook().name || '사업장부').replace(/[\\/:*?"<>|\s]+/g, '_');
+  const name = (L.getBook().name || '회계장부').replace(/[\\/:*?"<>|\s]+/g, '_');
   const ok = await storage.saveTextFile(`${name}-${label.replace(/\s+/g, '')}.csv`, L.ledgerCSV(list), 'text/csv');
   if (ok) toast(`${list.length}건을 CSV로 저장했어요.`);
 }
@@ -184,7 +238,7 @@ export function openEntryForm({ kind = 'sales', id = null, prefill = null } = {}
   let deleteArmed = false;
 
   const title = () => `${L.kindLabel(model.kind)} ${existing ? '수정' : '추가'}`;
-  const lastEvidence = (k) => L.listEntries({ kind: k })[0]?.evidence ?? (k === 'sales' ? 'tax-invoice' : 'card');
+  const lastEvidence = (k) => L.lastEvidence(k);
 
   const kindGroup = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': '구분' },
     L.KINDS.map((k) => el('label', { class: 'segment' },
@@ -264,7 +318,7 @@ export function openEntryForm({ kind = 'sales', id = null, prefill = null } = {}
   }
   function renderAccounts(keep) {
     accountSelect.replaceChildren(...L.accountsOf(model.kind).map((a) => el('option', { value: a.id }, a.nonDeductible ? `${a.name} (매입세액 불공제)` : a.name)));
-    if (keep && L.getAccount(keep)?.kind === model.kind) accountSelect.value = keep;
+    accountSelect.value = keep && L.getAccount(keep)?.kind === model.kind ? keep : L.lastAccount(model.kind);
     vendorList.replaceChildren(...L.recentVendors(model.kind).map((v) => el('option', { value: v })));
   }
   function setKind(k) {
@@ -328,27 +382,27 @@ export function openEntryForm({ kind = 'sales', id = null, prefill = null } = {}
 }
 
 // ===========================================================================
-// 설정: 사업 장부 켜기 · 엑셀(CSV) 내보내기
+// 설정: 회계 장부(상호) · 엑셀(CSV) 내보내기
 // ===========================================================================
 function businessCard() {
   const book = L.getBook();
+  const business = getMode() === 'business';
   const nameInput = el('input', { type: 'text', id: 'business-name', class: 'input', maxlength: L.NAME_MAX * 2, placeholder: '예: ○○상회 (선택)', value: book.name, autocomplete: 'organization' });
   return el('section', { class: 'card', id: 'business-card', 'aria-labelledby': 'business-title' },
-    el('h2', { class: 'card-title', id: 'business-title' }, '사업 장부 (회계)'),
-    el('p', { class: 'card-desc' }, '자영업·프리랜서용이에요. 켜면 하단에 [장부] 탭이 생기고, 매출·매입을 가계부와 따로 기록해 부가세·손익을 월·분기·연간으로 모아 봐요. 가계부 리포트와 절감 추천에는 섞이지 않아요.'),
-    el('label', { class: 'switch-row' },
-      el('input', {
-        type: 'checkbox', id: 'business-enabled', role: 'switch', checked: book.enabled,
-        onchange: (e) => { L.setEnabled(e.currentTarget.checked); toast(e.currentTarget.checked ? '사업 장부를 켰어요. 하단 [장부] 탭을 눌러 보세요.' : '사업 장부를 껐어요. 기록은 그대로 남아 있어요.'); },
-      }),
-      el('span', {}, '사업 장부 사용')),
-    book.enabled ? el('div', { class: 'field' },
+    el('h2', { class: 'card-title', id: 'business-title' }, '회계 장부 (사업)'),
+    el('p', { class: 'card-desc' }, '자영업·프리랜서용이에요. 화면 위 [회계 장부] 버튼을 누르면 매출·매입을 가계부와 따로 기록하고, 부가세·손익을 월·분기·연간으로 모아 봐요. 두 모드의 수입·지출은 서로 섞이지 않아요.'),
+    el('div', { class: 'btn-row' },
+      el('button', {
+        type: 'button', class: business ? 'btn' : 'btn btn-primary', id: 'btn-mode-switch',
+        onclick: () => window.dispatchEvent(new CustomEvent('budget:mode', { detail: { mode: business ? 'household' : 'business' } })),
+      }, business ? '가계부 모드로 돌아가기' : '회계 장부 모드로 바꾸기')),
+    el('div', { class: 'field' },
       el('label', { class: 'field-label', for: 'business-name' }, '상호'),
       el('div', { class: 'inline-add' }, nameInput,
         el('button', {
           type: 'button', class: 'btn btn-small', id: 'btn-business-name',
           onclick: () => { try { L.setBusinessName(nameInput.value); toast('상호를 저장했어요.'); } catch (err) { toast(err.message, 'error'); } },
-        }, '저장'))) : null,
+        }, '저장'))),
     book.entries.length ? el('p', { class: 'card-desc' }, `장부 기록 ${book.entries.length.toLocaleString('ko-KR')}건`) : null);
 }
 
@@ -399,9 +453,13 @@ function csvCard() {
       el('label', { class: 'field' }, el('span', { class: 'field-label' }, '끝 달'), toInput)),
     el('div', { class: 'btn-row' },
       el('button', { type: 'button', class: 'btn', id: 'btn-csv-personal', onclick: exportPersonal }, '가계부 내역 CSV'),
-      L.isEnabled() ? el('button', { type: 'button', class: 'btn', id: 'btn-csv-business', onclick: exportBusiness }, '사업 장부 CSV') : null));
+      L.isEnabled() || L.getBook().entries.length ? el('button', { type: 'button', class: 'btn', id: 'btn-csv-business', onclick: exportBusiness }, '회계 장부 CSV') : null));
 }
 
 registerRenderer('ledger', renderLedger);
+registerRenderer('ledger-list', renderLedgerList);
+registerRenderer('ledger-report', renderLedgerReport);
+// 둥근 + 버튼(회계 장부 모드): 매입·비용 추가(폼에서 매출로 바꿀 수 있음)
+window.addEventListener('budget:ledger-add', () => openEntryForm({ kind: 'purchase' }));
 registerSection('settings', businessCard);
 registerSection('settings', csvCard);

@@ -5,14 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#24473a">
   <meta name="color-scheme" content="light dark">
-  <!-- 화면 모드: 첫 화면을 그리기 전에 저장된 모드(라이트·다크·시스템)를 적용해 깜박임을 막는다(읽기만 함). -->
+  <!-- 첫 화면을 그리기 전에 저장된 화면 모드(라이트·다크·시스템)와 앱 모드(가계부·회계 장부)를 적용해 깜박임을 막는다(읽기만 함). -->
   <script>
     try {
-      var t = (JSON.parse(localStorage.getItem('budgetApp.v1') || 'null') || {}).settings;
-      t = t && t.theme;
+      var s = (JSON.parse(localStorage.getItem('budgetApp.v1') || 'null') || {}).settings || {};
+      var t = s.theme;
       if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       document.documentElement.dataset.theme = t;
-    } catch (e) { /* 저장소를 못 읽으면 기본(라이트) */ }
+      document.documentElement.dataset.mode = s.mode === 'business' ? 'business' : 'household';
+    } catch (e) { /* 저장소를 못 읽으면 기본(라이트, 가계부) */ }
   </script>
   <meta name="description" content="개인·가구 가계부와 사업 장부(부가세·손익)를 한곳에서. 데이터는 내 기기에만 저장됩니다.">
   <link rel="manifest" href="manifest.webmanifest">
@@ -49,6 +50,16 @@
     </div>
   </header>
 
+  <!-- 앱 모드: 가계부(수입·지출) ↔ 회계 장부(매출·매입). 두 모드의 기록은 따로 저장되고 섞이지 않는다. -->
+  <div class="mode-bar" role="group" aria-label="앱 모드">
+    <button type="button" class="mode-btn" id="mode-household" data-mode="household" aria-pressed="true">
+      <span class="mode-name">가계부</span><span class="mode-sub">수입 · 지출</span>
+    </button>
+    <button type="button" class="mode-btn" id="mode-business" data-mode="business" aria-pressed="false">
+      <span class="mode-name">회계 장부</span><span class="mode-sub">매출 · 매입</span>
+    </button>
+  </div>
+
   <main class="app-main">
     <!-- 홈 -->
     <section class="screen" id="screen-home" data-tab="home" aria-labelledby="tab-home" hidden></section>
@@ -59,8 +70,10 @@
     <!-- 리포트 -->
     <section class="screen" id="screen-report" data-tab="report" aria-labelledby="tab-report" hidden></section>
 
-    <!-- 사업 장부(설정에서 켰을 때) -->
+    <!-- 회계 장부 모드: 장부(요약) · 거래 · 세금·손익 -->
     <section class="screen" id="screen-ledger" data-tab="ledger" aria-labelledby="tab-ledger" hidden></section>
+    <section class="screen" id="screen-ledger-list" data-tab="ledger-list" aria-labelledby="tab-ledger-list" hidden></section>
+    <section class="screen" id="screen-ledger-report" data-tab="ledger-report" aria-labelledby="tab-ledger-report" hidden></section>
 
     <!-- 설정 -->
     <section class="screen" id="screen-settings" data-tab="settings" aria-labelledby="tab-settings" hidden>
@@ -104,21 +117,29 @@
   </main>
 
   <nav class="tab-bar" aria-label="주요 화면">
-    <a class="tab" id="tab-home" href="#home" data-tab="home">
+    <a class="tab" id="tab-home" href="#home" data-tab="home" data-for-mode="household">
       <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
       <span>홈</span>
     </a>
-    <a class="tab" id="tab-transactions" href="#transactions" data-tab="transactions">
+    <a class="tab" id="tab-transactions" href="#transactions" data-tab="transactions" data-for-mode="household">
       <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg>
       <span>내역</span>
     </a>
-    <a class="tab" id="tab-report" href="#report" data-tab="report">
+    <a class="tab" id="tab-report" href="#report" data-tab="report" data-for-mode="household">
       <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10h3v10zm6.5 0V4h3v16zM17 20v-7h3v7z"/></svg>
       <span>리포트</span>
     </a>
-    <a class="tab" id="tab-ledger" href="#ledger" data-tab="ledger" hidden>
+    <a class="tab" id="tab-ledger" href="#ledger" data-tab="ledger" data-for-mode="business">
       <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5zm2 2v14h10V7h-2V5zm2 4h6v2H9zm0 4h6v2H9z"/></svg>
       <span>장부</span>
+    </a>
+    <a class="tab" id="tab-ledger-list" href="#ledger-list" data-tab="ledger-list" data-for-mode="business">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg>
+      <span>거래</span>
+    </a>
+    <a class="tab" id="tab-ledger-report" href="#ledger-report" data-tab="ledger-report" data-for-mode="business">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10h3v10zm6.5 0V4h3v16zM17 20v-7h3v7z"/></svg>
+      <span>세금·손익</span>
     </a>
     <a class="tab" id="tab-settings" href="#setup" data-tab="settings">
       <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6l1.6 1.3-2 3.4-1.9-.7a7.6 7.6 0 0 1-2 1.2L15.8 20h-4l-.3-1.7a7.6 7.6 0 0 1-2-1.2l-1.9.7-2-3.4 1.6-1.3a7.8 7.8 0 0 1 0-2.2L5.6 9.6l2-3.4 1.9.7a7.6 7.6 0 0 1 2-1.2L11.8 4h4l.3 1.7a7.6 7.6 0 0 1 2 1.2l1.9-.7 2 3.4-1.6 1.3a7.8 7.8 0 0 1 0 2.2z"/></svg>
@@ -126,7 +147,7 @@
     </a>
   </nav>
 
-  <!-- 빠른 지출 입력 (홈·내역에서 보임) -->
+  <!-- 빠른 입력: 가계부는 지출, 회계 장부는 매입·비용 (각 모드의 첫 화면·목록에서 보임) -->
   <button type="button" class="fab" id="fab-add" aria-label="지출 추가" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
   </button>

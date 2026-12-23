@@ -3,12 +3,12 @@
 // 전략: 네트워크 우선 → 실패(오프라인)하면 저장해 둔 사본. 그래서 새 버전을 올리면 바로 반영된다.
 // 네트워크 요청은 브라우저 HTTP 캐시(GitHub Pages는 10분)를 건너뛰고 서버에 확인한다(cache: 'no-cache').
 // 그러지 않으면 새 index.html과 옛 js가 섞여 새 기능이 안 보일 수 있다.
-const CACHE = 'budget-app-v4';
+const CACHE = 'budget-app-v5';
 const SHELL = [
   './', './index.html', './css/style.css', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png',
   './js/app.js', './js/storage.js', './js/dates.js', './js/categories.js', './js/transactions.js', './js/household.js',
   './js/views.js', './js/calculator.js', './js/report.js', './js/report-view.js', './js/consulting.js',
-  './js/consulting-view.js', './js/receipt.js', './js/receipt-view.js', './js/ledger.js', './js/ledger-view.js', './js/theme.js',
+  './js/consulting-view.js', './js/receipt.js', './js/receipt-view.js', './js/ledger.js', './js/ledger-view.js', './js/theme.js', './js/mode.js',
 ];
 
 self.addEventListener('install', (event) => {

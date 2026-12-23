@@ -186,6 +186,38 @@ export function deleteEntry(id) {
   return true;
 }
 
+/** 여러 건을 한 번에 기록(사진의 거래내역 등). 하나라도 틀리면 아무것도 기록하지 않는다. */
+export function addEntries(inputs) {
+  const now = Date.now();
+  const entries = inputs.map((input, i) => ({ id: newId(), ...normalizeEntry(input), createdAt: now + i }));
+  getBook().entries.push(...entries);
+  save();
+  return entries.map((e) => getEntry(e.id));
+}
+
+/** 여러 건 삭제(되돌리기용). 지운 건수 */
+export function deleteEntries(ids) {
+  const book = getBook();
+  const drop = new Set(ids);
+  const before = book.entries.length;
+  book.entries = book.entries.filter((e) => !drop.has(e.id));
+  const n = before - book.entries.length;
+  if (n) save();
+  return n;
+}
+
+/** 그 구분에서 마지막으로 쓴 계정과목(없으면 첫 계정) */
+export function lastAccount(kind) {
+  const last = [...getBook().entries].filter((e) => e.kind === kind).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
+  return last?.accountId ?? accountsOf(kind)[0]?.id ?? null;
+}
+
+/** 그 구분에서 마지막으로 쓴 증빙(없으면 매출 세금계산서, 매입 카드) */
+export function lastEvidence(kind) {
+  const last = [...getBook().entries].filter((e) => e.kind === kind).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
+  return last?.evidence ?? (kind === 'sales' ? 'tax-invoice' : 'card');
+}
+
 /** 자주 쓴 거래처(최근 순, 중복 없음) */
 export function recentVendors(kind, limit = 20) {
   const seen = new Set();

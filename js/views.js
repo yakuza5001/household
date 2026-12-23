@@ -1144,8 +1144,10 @@ export function bindStatic() {
 
   document.addEventListener('keydown', handleCalculatorKeys);
 
-  // 둥근 + 버튼: 지출 추가(내역 달력에서 날짜를 골라 두었으면 그 날짜로)
+  // 둥근 + 버튼: 지출 추가(내역 달력에서 날짜를 골라 두었으면 그 날짜로). 회계 장부 모드에서는 장부 기록
   document.getElementById('fab-add').addEventListener('click', () => {
+    // 회계 장부 모드: 장부 입력 폼(ledger-view.js가 받음)
+    if (document.documentElement.dataset.mode === 'business') { window.dispatchEvent(new CustomEvent('budget:ledger-add')); return; }
     const onHistory = location.hash === '#transactions' && historyState.view === 'calendar' && historyState.selected;
     openTransactionForm({ type: 'expense', prefill: onHistory ? { type: 'expense', date: historyState.selected } : null });
   });
