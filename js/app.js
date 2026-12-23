@@ -4,6 +4,7 @@ import { ensureDefaultCategories } from './categories.js';
 import * as views from './views.js';
 import { renderReport, maybeShowMonthlyPopup } from './report-view.js';
 import { bindReceipt } from './receipt-view.js';
+import { initTheme } from './theme.js'; // 화면 모드(라이트·다크) — 설정 카드를 맨 앞쪽에 등록
 import './ledger-view.js'; // 사업 장부(회계) 화면·설정 카드 등록
 import { isTodayOverridden, todayISO } from './dates.js';
 
@@ -16,7 +17,8 @@ const TABS = {
 };
 const DEFAULT_TAB = 'home';
 // 상단 헤더 제목(하단 탭 이름과 다를 때만)
-const HEADER_TITLES = { home: 'My Money Plan', ledger: '사업 장부' };
+const APP_NAME = 'My Money Plan';
+const HEADER_TITLES = { home: APP_NAME, ledger: '사업 장부' };
 
 // ---------------------------------------------------------------------------
 // 탭 전환 (URL 해시: #home, #transactions, #report, #setup)
@@ -43,7 +45,7 @@ function showTab(name) {
   document.getElementById('fab-add').hidden = !['home', 'transactions'].includes(name);
   document.getElementById('header-settings').hidden = name === 'settings';
   document.getElementById('screen-title').textContent = title;
-  document.title = `${title} · 가계부`;
+  document.title = title === APP_NAME ? APP_NAME : `${title} · ${APP_NAME}`;
   window.scrollTo(0, 0);
   views.renderScreen(name); // 날짜가 바뀌었을 수 있으니 열 때마다 다시 그림
 }
@@ -65,9 +67,11 @@ function init() {
 
   views.registerRenderer('report', renderReport);
   views.bindStatic();
+  initTheme();
   bindReceipt();
   views.renderAll();
   window.addEventListener('budget:saved', () => views.renderAll());
+  window.addEventListener('budget:theme', () => views.renderAll()); // 시스템 모드가 바뀌면 차트 색도 다시
 
   window.addEventListener('hashchange', onRoute);
   onRoute();

@@ -1693,3 +1693,164 @@ body {
 .pick-cat { font-size: 12px; color: var(--color-muted); }
 .pick-amount { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
 .pick-summary { margin: 10px 0 0; font-size: 14px; color: var(--color-muted); }
+
+/* =====================================================================
+   장부 테마 — 라이트: 크림색 종이 장부 · 다크: 밤에 펼친 가죽 장부
+   · 헤더는 초록 장부 표지(금박 이중선) · 제목은 명조(바탕)체
+   · 카드는 장부 낱장: 모서리 덜 둥글게, 왼쪽에 붉은 여백선, 연한 초록 괘선
+   · 금액은 장부 잉크: 지출 빨강, 수입 파랑(항상 −/+ 기호와 함께) · 합계는 회계식 이중 밑줄
+   · <html data-theme="light|dark"> (theme.js). 차트 색(--series-*)은 validate_palette.js로 두 바탕 모두 FAIL 없음
+   ===================================================================== */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #efe9dc;          /* 책상 위 종이 둘레 */
+  --color-surface: #fffcf4;     /* 장부 종이 */
+  --color-text: #1e2a26;        /* 먹색 잉크 */
+  --color-muted: #6a6355;       /* 종이 위 5.8:1 */
+  --color-border: #e2d9c6;
+  --color-line: #d9cfb8;
+  --color-rule: #bccdbf;        /* 장부 괘선(연한 초록) */
+  --color-margin: #e0aaa5;      /* 왼쪽 붉은 여백선 */
+  --color-fill: #f5efe2;
+  --color-primary: #24473a;     /* 장부 표지 초록 */
+  --color-primary-text: #fffcf4;
+  --color-accent: #2f6b53;
+  --color-mint: #e6eee4;
+  --color-income: #1f4e8c;      /* 파란 잉크 */
+  --color-expense: #b42a22;     /* 빨간 잉크 */
+  --color-warn: #8f5a00;
+  --color-tab: #8d8576;
+  --color-toast: #24473a;
+  --header-bg: #24473a;
+  --header-text: #f6efdc;
+  --header-rule: #c8a96a;       /* 표지 금박선 */
+  --paper-shadow: rgba(80, 60, 20, .08);
+  --radius: 8px;
+  --series-1: #2e9e6b; --series-2: #257de0; --series-3: #f47230; --series-4: #6a4ce2;
+  --series-5: #f2a600; --series-6: #ee7fac; --series-7: #00b8c4; --series-other: #a3a3a3;
+  --series-bar: #2f6b53;
+  --series-bar-hover: #24473a;
+  --font-serif: "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", "바탕", "Noto Serif CJK KR", serif;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #12110f;
+  --color-surface: #1d1b17;     /* 어두운 가죽 장부 */
+  --color-text: #ece4d2;        /* 크림색 글씨 */
+  --color-muted: #a69d8a;
+  --color-border: #332f28;
+  --color-line: #3a352d;
+  --color-rule: #34473c;
+  --color-margin: #6b3b37;
+  --color-fill: #28251f;
+  --color-primary: #7cc49c;
+  --color-primary-text: #10201a;
+  --color-accent: #7cc49c;
+  --color-mint: #1e2e25;
+  --color-income: #8ab4ff;
+  --color-expense: #ff8f80;
+  --color-warn: #e3a845;
+  --color-tab: #7d7566;
+  --color-toast: #2c3a31;
+  --header-bg: #18231d;
+  --header-text: #e9dfc6;
+  --header-rule: #6d5a35;
+  --paper-shadow: rgba(0, 0, 0, .35);
+  --series-1: #3fb47f; --series-2: #338ced; --series-3: #e76624; --series-4: #9887ef;
+  --series-5: #d28e05; --series-6: #e24d8b; --series-7: #00a8b4; --series-other: #6b6b6b;
+  --series-bar: #6fb58e;
+  --series-bar-hover: #9bd3b2;
+}
+
+body { background: var(--color-bg); color: var(--color-text); }
+
+/* --- 헤더: 초록 장부 표지 + 금박 이중선 --- */
+.app-header {
+  background: var(--header-bg);
+  color: var(--header-text);
+  border-bottom: 3px double var(--header-rule);
+}
+.app-title { font-family: var(--font-serif); font-weight: 700; letter-spacing: .04em; color: var(--header-text); }
+.header-icon { color: var(--header-text); opacity: .85; }
+.header-icon:hover { background: rgba(255, 255, 255, .12); color: var(--header-text); opacity: 1; }
+.header-icon:focus-visible { outline-color: var(--header-rule); }
+.header-left { gap: 4px; }
+#theme-toggle { border: 0; background: transparent; padding: 0; cursor: pointer; flex: none; }
+
+/* --- 카드: 장부 낱장 --- */
+.card {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 0 var(--paper-shadow), 0 2px 8px var(--paper-shadow);
+}
+/* 왼쪽 붉은 이중 여백선(달력·계산기처럼 칸이 꽉 찬 카드는 제외) */
+.card:not(.cal-card):not(.calc-card):not(.summary) {
+  background-image: linear-gradient(to right,
+    transparent 9px, var(--color-margin) 9px, var(--color-margin) 10px,
+    transparent 10px, transparent 12px, var(--color-margin) 12px, var(--color-margin) 13px, transparent 13px);
+}
+.card-title, .dialog-title, .month-label { font-family: var(--font-serif); letter-spacing: 0; }
+.card > .card-title, .card > .card-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-rule);
+}
+
+/* 요약: 장부 첫 장 — 위에 초록 띠, 잔액은 회계식 이중 밑줄 */
+.summary { border-top: 4px solid var(--color-primary); }
+.summary .amount-lg { display: inline-block; padding-bottom: 2px; border-bottom: 3px double currentColor; }
+.summary-grid > div:nth-child(2n):not(.summary-balance) { border-left: 1px solid var(--color-rule); padding-left: 12px; }
+
+/* --- 괘선: 목록 줄마다 연한 초록 선 --- */
+.tx-list li + li,
+.legend-bars li,
+.pick-row { border-color: var(--color-rule); }
+.tx-list { border-bottom: 1px solid var(--color-rule); }
+
+/* --- 버튼·입력칸: 덜 둥글게, 종이 위 도장 같은 초록 --- */
+.btn { border-radius: 6px; background: var(--color-fill); }
+.btn-lg { border-radius: 8px; }
+.btn-primary, .btn-expense { background: var(--color-primary); color: var(--color-primary-text); }
+.btn-income, .btn-scan { background: var(--color-surface); border: 1px solid var(--color-line); }
+.card .btn-income { background: var(--color-fill); }
+.input { border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-fill); }
+.input:focus { border-color: var(--color-primary); background: var(--color-surface); }
+.segmented:not(.top-tabs) { border-radius: 8px; }
+.segmented:not(.top-tabs) .segment span { border-radius: 6px; }
+.segmented:not(.top-tabs) .segment input:checked + span { background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-line); }
+.top-tabs .segment input:checked + span { border-bottom-color: var(--color-primary); color: var(--color-primary); }
+.chip input:checked + span { background: var(--color-primary); color: var(--color-primary-text); }
+
+/* --- 달력: 장부 칸 --- */
+.cal-row:first-child { border-bottom: 3px double var(--color-rule); padding-bottom: 2px; }
+.cal-cell { border-radius: 4px; }
+button.cal-cell { border-color: var(--color-line); }
+.cal-cell.is-today .cal-day { background: var(--color-primary); color: var(--color-primary-text); }
+.cal-cell.is-selected { background: var(--color-mint); border-color: var(--color-accent); }
+
+/* --- 계산기: 주판·계산기 키 느낌 --- */
+.calc-display { border-radius: 6px; background: var(--color-fill); border: 1px solid var(--color-line); }
+.calc-key { border-radius: 6px; box-shadow: inset 0 -2px 0 var(--color-line); }
+.calc-key.is-eq { box-shadow: none; }
+
+/* --- 대화상자: 장부 한 장 --- */
+.dialog { border-radius: 10px; background: var(--color-surface); color: var(--color-text); }
+.dialog-sheet { border-radius: 12px 12px 0 0; }
+.dialog-header { border-bottom: 3px double var(--color-rule); }
+
+/* --- 사업 장부 표: 머리줄 이중선, 합계 이중 밑줄 --- */
+.ledger-table th { border-bottom: 3px double var(--color-rule); }
+.ledger-table td { border-color: var(--color-rule); }
+.ledger-table tfoot th, .ledger-table tfoot td { border-top: 1px solid var(--color-text); border-bottom: 3px double var(--color-text); }
+
+/* --- 하단 탭: 장부 아래 끝 --- */
+.tab-bar { background: var(--color-surface); border-top: 3px double var(--color-rule); }
+.tab { color: var(--color-tab); }
+.tab[aria-current="page"] { color: var(--color-primary); }
+
+/* --- 알림·+ 버튼 --- */
+.toast { background: var(--color-toast); color: #fffcf4; }
+.fab { background: var(--color-primary); color: var(--color-primary-text); box-shadow: 0 6px 16px var(--paper-shadow), 0 0 0 3px var(--color-surface); }
+.progress-fill, .usage-fill { background: var(--color-accent); }

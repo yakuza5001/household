@@ -1,12 +1,12 @@
 // sw.js — 오프라인 사용·홈 화면 설치용 서비스 워커
 // 같은 주소의 앱 파일만 다룬다(외부 CDN·데이터는 건드리지 않음). 데이터는 localStorage에 있어 여기서 다루지 않는다.
 // 전략: 네트워크 우선 → 실패(오프라인)하면 저장해 둔 사본. 그래서 새 버전을 올리면 바로 반영된다.
-const CACHE = 'budget-app-v2';
+const CACHE = 'budget-app-v3';
 const SHELL = [
   './', './index.html', './css/style.css', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png',
   './js/app.js', './js/storage.js', './js/dates.js', './js/categories.js', './js/transactions.js', './js/household.js',
   './js/views.js', './js/calculator.js', './js/report.js', './js/report-view.js', './js/consulting.js',
-  './js/consulting-view.js', './js/receipt.js', './js/receipt-view.js', './js/ledger.js', './js/ledger-view.js',
+  './js/consulting-view.js', './js/receipt.js', './js/receipt-view.js', './js/ledger.js', './js/ledger-view.js', './js/theme.js',
 ];
 
 self.addEventListener('install', (event) => {
